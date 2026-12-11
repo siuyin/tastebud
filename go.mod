@@ -2,7 +2,10 @@ module github.com/siuyin/tastebud
 
 go 1.26.10
 
-require google.golang.org/adk/v2 v2.9.1
+require (
+	github.com/siuyin/dflt v0.0.0-20230329062002-0475f4d54412
+	google.golang.org/adk/v2 v2.9.1
+)
 
 require (
 	cloud.google.com/go v0.123.0 // indirect
