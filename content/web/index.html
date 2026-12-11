@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="style.css" />
   <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.5/bundles/datastar.js"></script>
 </head>
-<body data-signals="{micActive: false, statusText: 'Ready to talk'}" data-init="@get('events')">
+<body data-signals="{micActive: false, statusText: 'Ready to talk', rawJson: '{}'}" data-init="@get('events')">
   <header>
     <div>
       <h1>TasteBud</h1>
@@ -47,7 +47,7 @@
 
     <article class="card">
       <h2>Live Profile JSON (v1 Schema)</h2>
-      <pre id="raw-json">{}</pre>
+      <pre id="raw-json" data-text="$rawJson">{}</pre>
     </article>
   </main>
 

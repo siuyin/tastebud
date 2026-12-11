@@ -206,7 +206,10 @@ func main() {
 			_ = sse.PatchElements(buf.String())
 		}
 
+		// Push current profile snapshot immediately so new SSE connections
+		// display existing profile data (e.g. after a page refresh or server restart).
 		render(store.Snapshot("taste-bud-profile"))
+
 		for {
 			select {
 			case <-r.Context().Done():
@@ -215,6 +218,23 @@ func main() {
 				render(p)
 			}
 		}
+	})
+
+	// POST /profile/reset — clears the default profile store and publishes the empty state
+	// via SSE so all connected clients reset their UI (e.g. when a voice session starts).
+	mux.HandleFunc("POST /profile/reset", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := store.Reset(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// Reset() already publishes via onState -> bcast.publish, but re-publish
+		// explicitly to guarantee all SSE subscribers receive the empty snapshot.
+		bcast.publish(store.Snapshot("taste-bud-profile"))
+		w.WriteHeader(http.StatusOK)
 	})
 
 	// Bidirectional WebSocket bridging browser PCM audio <-> ADK v2 Gemini Live
@@ -365,6 +385,10 @@ func main() {
 										"exceptions":      result.Exceptions,
 										"status":          result.Status,
 										"turns_completed": result.TurnsCompleted,
+									}
+									// Push retrieved profile to SSE so the UI card updates on profile lookup
+									if result.Found {
+										bcast.publish(store.Snapshot(args.ProfileID))
 									}
 								}
 							}

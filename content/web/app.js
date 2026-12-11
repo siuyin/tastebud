@@ -10,16 +10,49 @@ function clearTranscript() {
   lastInterimEl = null;
 }
 
+// DOM-only reset of profile cards + raw-json (no network, no Datastar patch).
+// Called when WS/SSE may be tearing down (ws.onclose) and for immediate visual
+// feedback while the SSE broadcast from /profile/reset is in flight.
+function resetProfileCardsDOM() {
+  const healthCard = document.getElementById('health-card');
+  if (healthCard) {
+    healthCard.innerHTML = '<h2>Health Baseline &amp; AI Guardrails</h2><p style="color: var(--text-2);">Share your date of birth and medical history by voice to generate guardrails.</p>';
+  }
+  const anchorsCard = document.getElementById('anchors-card');
+  if (anchorsCard) {
+    anchorsCard.innerHTML = '<h2>Confirmed Palate Anchors</h2><p style="color: var(--text-2);">Dishes selected during example-led turns will appear here.</p>';
+  }
+  const exceptionsCard = document.getElementById('exceptions-card');
+  if (exceptionsCard) {
+    exceptionsCard.innerHTML = '<h2>Scoped Exceptions</h2><p style="color: var(--text-2);">Personal habits preserved with safe pairing rules will appear here.</p>';
+  }
+  const rawJson = document.getElementById('raw-json');
+  if (rawJson) {
+    rawJson.textContent = '{}';
+  }
+}
+
+// Reset the default profile via the backend (/profile/reset publishes the empty
+// profile via SSE, which updates data-text="$rawJson" automatically) and reflect
+// it in the DOM immediately. Call only while WS/SSE is still open.
+function clearProfile() {
+  fetch('/profile/reset', { method: 'POST' }).catch(() => {
+    // Ignore network errors — DOM fallback below still resets the UI.
+  });
+  resetProfileCardsDOM();
+}
+
 async function toggleVoice() {
   const btn = document.getElementById('micToggle');
   if (ws) {
+    clearTranscript();
+    clearProfile();
+    btn.classList.remove('live');
+    document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Session ended' });
     ws.close();
     ws = null;
     if (micStream) micStream.getTracks().forEach(t => t.stop());
     if (audioCtx) await audioCtx.close();
-    clearTranscript();
-    btn.classList.remove('live');
-    document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Session ended' });
     return;
   }
 
@@ -28,6 +61,7 @@ async function toggleVoice() {
 
   ws.onopen = async () => {
     clearTranscript();
+    clearProfile();
     btn.classList.add('live');
     document.body.dataset.signals = JSON.stringify({ micActive: true, statusText: 'Connecting…' });
     try {
@@ -60,6 +94,8 @@ async function toggleVoice() {
   };
 
   ws.onclose = () => {
+    // DOM-only reset — SSE/backend unreachable once WS is closed.
+    resetProfileCardsDOM();
     btn.classList.remove('live');
     document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Ready to talk' });
     ws = null;

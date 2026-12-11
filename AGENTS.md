@@ -70,17 +70,31 @@ go test ./internal/profile/ -v
 
 Playwright tests live in `e2e/` (gitignored). They run against a live server on `http://localhost:8080` (or `STAGING_URL` env var). Tests use text fallback only (no microphone).
 
+**One-command run** — builds the Go binary, starts it with `TASTEBUD_DB_PATH` pointing to a temp DB, runs Playwright against it, then stops the server:
+
 ```bash
-cd e2e && npx playwright test
+# Build once
+docker exec -w "/h${PWD#$HOME}" nvim bash -lc \
+  'GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/tastebud-host ./cmd/tastebud/'
+
+# Run server + Playwright in one shell session (server is backgrounded, killed on exit)
+rm -f /tmp/tastebud-e2e-store.db
+GEMINI_API_KEY=your-key TAVILY_API_KEY=your-key TASTEBUD_DB_PATH=/tmp/tastebud-e2e-store.db PORT=8081 /tmp/tastebud-host &
+SERVER_PID=$!
+sleep 3
+cd e2e && STAGING_URL=http://localhost:8081 npx playwright test "$@"
+TEST_EXIT=$?
+kill $SERVER_PID 2>/dev/null
+exit $TEST_EXIT
 ```
 
-**Important:** The Go server must be running on `http://localhost:8080` **before** starting Playwright tests. Run both in the same terminal session:
+Or run server and tests separately in the same terminal session:
 
 ```bash
-# Terminal 1: start the Go server
+# Terminal: start the Go server
 GEMINI_API_KEY=your-key TAVILY_API_KEY=your-key go run ./cmd/tastebud/
 
-# Terminal 2: run Playwright tests
+# Same terminal: run Playwright tests
 cd e2e && npx playwright test
 ```
 
