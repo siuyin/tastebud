@@ -1,7 +1,12 @@
 package tools
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -159,7 +164,21 @@ func (s *Store) HandleSearchExamples(args SearchExamplesArgs) (SearchExamplesRes
 		}
 	}
 
-	// Grounded examples adapted to GI/chronic profile
+	affinity := strings.TrimSpace(args.SpokenAffinity)
+	if affinity == "" {
+		affinity = "food"
+	}
+
+	// Try Tavily web search first for relevant alternatives based on the user's affinity
+	apiKey := os.Getenv("TAVILY_API_KEY")
+	if apiKey != "" {
+		candidates, err := s.searchExamplesViaTavily(affinity, hasGI)
+		if err == nil && len(candidates) == 3 {
+			return SearchExamplesResult{Candidates: candidates}, nil
+		}
+	}
+
+	// Fallback: hardcoded examples adapted to GI/chronic profile
 	if hasGI {
 		return SearchExamplesResult{
 			Candidates: []DishCandidate{
@@ -177,6 +196,67 @@ func (s *Store) HandleSearchExamples(args SearchExamplesArgs) (SearchExamplesRes
 			{Role: profile.RoleAdjacentContrast, DishName: "Braised Chicken Thigh with Shiitake Mushrooms", Description: "Tender braised texture with lighter lipid profile"},
 		},
 	}, nil
+}
+
+// searchExamplesViaTavily uses Tavily to find 3 contrasting dishes based on the user's spoken affinity.
+func (s *Store) searchExamplesViaTavily(affinity string, hasGI bool) ([]DishCandidate, error) {
+	query := fmt.Sprintf("%s similar dishes alternatives recipe variations", affinity)
+	if hasGI {
+		query = fmt.Sprintf("%s gentle easy to digest stomach friendly alternatives", affinity)
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"api_key":        os.Getenv("TAVILY_API_KEY"),
+		"query":          query,
+		"search_depth":   "basic",
+		"include_answer": true,
+		"max_results":    5,
+	})
+
+	baseURL := os.Getenv("TAVILY_BASE_URL")
+	if baseURL == "" {
+		baseURL = "https://api.tavily.com/search"
+	}
+
+	req, err := http.NewRequest("POST", baseURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tavily search failed: status %d", resp.StatusCode)
+	}
+
+	var result TavilySearchResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+
+	candidates := make([]DishCandidate, 0, 3)
+	roles := []profile.DishExampleRole{profile.RoleAuthenticMatch, profile.RoleNutritionistHybrid, profile.RoleAdjacentContrast}
+
+	for i, r := range result.Results {
+		if i >= 3 {
+			break
+		}
+		candidates = append(candidates, DishCandidate{
+			Role:        roles[i],
+			DishName:    r.Title,
+			Description: r.Content,
+		})
+	}
+
+	if len(candidates) < 3 {
+		return nil, fmt.Errorf("not enough results from tavily: %d", len(candidates))
+	}
+	return candidates, nil
 }
 
 func (s *Store) SearchExamplesTool() (tool.Tool, error) {
@@ -205,8 +285,18 @@ func (s *Store) HandleRecordPalateAnchor(args RecordAnchorArgs) (map[string]any,
 		}
 		p.SessionMeta.TurnsCompleted++
 		turnID = fmt.Sprintf("turn_%02d", p.SessionMeta.TurnsCompleted)
+		if p.SessionMeta.AnchorCounter == 0 {
+			for _, a := range p.PalateAnchors {
+				var n int
+				fmt.Sscanf(a.AnchorID, "anc_%d", &n)
+				if n > p.SessionMeta.AnchorCounter {
+					p.SessionMeta.AnchorCounter = n
+				}
+			}
+		}
+		p.SessionMeta.AnchorCounter++
 		p.PalateAnchors = append(p.PalateAnchors, profile.PalateAnchor{
-			AnchorID:            fmt.Sprintf("anc_%02d", len(p.PalateAnchors)+1),
+			AnchorID:            fmt.Sprintf("anc_%02d", p.SessionMeta.AnchorCounter),
 			DishName:            args.DishName,
 			Role:                args.Role,
 			ExtractedAffinities: args.ExtractedAffinities,
@@ -227,6 +317,62 @@ func (s *Store) RecordPalateAnchorTool() (tool.Tool, error) {
 		Description: "Saves a confirmed dish example that the user selected or refined during conversation.",
 	}, func(ctx agent.Context, args RecordAnchorArgs) (map[string]any, error) {
 		return s.HandleRecordPalateAnchor(args)
+	})
+}
+
+// --- Tool 3b: RemovePalateAnchor ---
+
+type RemoveAnchorArgs struct {
+	AnchorID string `json:"anchor_id" jsonschema:"The anchor id of the palate anchor to remove"`
+	DishName string `json:"dish_name" jsonschema:"The name of the dish to remove (fallback if anchor id unknown)"`
+}
+
+type RemoveAnchorResult struct {
+	Removed   bool   `json:"removed"`
+	AnchorID  string `json:"anchor_id"`
+	DishName  string `json:"dish_name"`
+	Remaining int    `json:"remaining_anchors"`
+}
+
+func (s *Store) HandleRemovePalateAnchor(args RemoveAnchorArgs) (RemoveAnchorResult, error) {
+	result := RemoveAnchorResult{Removed: false, AnchorID: args.AnchorID, DishName: args.DishName}
+	err := s.commit(func(p *profile.Profile) error {
+		if p.PalateAnchors == nil {
+			return nil
+		}
+		kept := p.PalateAnchors[:0]
+		for _, a := range p.PalateAnchors {
+			match := false
+			if args.AnchorID != "" && a.AnchorID == args.AnchorID {
+				match = true
+			}
+			if args.DishName != "" && a.DishName == args.DishName {
+				match = true
+			}
+			if !match {
+				kept = append(kept, a)
+			} else {
+				result.Removed = true
+				result.AnchorID = a.AnchorID
+				result.DishName = a.DishName
+			}
+		}
+		p.PalateAnchors = kept
+		result.Remaining = len(p.PalateAnchors)
+		return nil
+	})
+	if err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func (s *Store) RemovePalateAnchorTool() (tool.Tool, error) {
+	return functiontool.New(functiontool.Config{
+		Name:        "remove_palate_anchor",
+		Description: "Removes a palate anchor (saved dish) from the user's profile. Use when the user wants to delete or undo a previously recorded dish example.",
+	}, func(ctx agent.Context, args RemoveAnchorArgs) (RemoveAnchorResult, error) {
+		return s.HandleRemovePalateAnchor(args)
 	})
 }
 
@@ -329,5 +475,79 @@ func (s *Store) ConfirmProfileCompleteTool() (tool.Tool, error) {
 		Description: "Finalizes the TasteBud profile after 3 to 5 turns once the user confirms the plain-language summary.",
 	}, func(ctx agent.Context, args ConfirmCompleteArgs) (profile.Profile, error) {
 		return s.HandleConfirmProfileComplete(args)
+	})
+}
+
+// --- Tool 6: TavilyWebSearch ---
+
+type TavilySearchArgs struct {
+	Query string `json:"query" jsonschema:"The search query to look up on the web"`
+}
+
+type TavilyResult struct {
+	Title   string  `json:"title"`
+	URL     string  `json:"url"`
+	Content string  `json:"content"`
+	Score   float64 `json:"score"`
+}
+
+type TavilySearchResult struct {
+	Answer  string         `json:"answer"`
+	Results []TavilyResult `json:"results"`
+}
+
+func (s *Store) HandleTavilySearch(args TavilySearchArgs, httpClient ...*http.Client) (TavilySearchResult, error) {
+	apiKey := os.Getenv("TAVILY_API_KEY")
+	if apiKey == "" {
+		return TavilySearchResult{}, fmt.Errorf("TAVILY_API_KEY not set")
+	}
+
+	baseURL := os.Getenv("TAVILY_BASE_URL")
+	if baseURL == "" {
+		baseURL = "https://api.tavily.com/search"
+	}
+
+	client := http.DefaultClient
+	if len(httpClient) > 0 && httpClient[0] != nil {
+		client = httpClient[0]
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"api_key":        apiKey,
+		"query":          args.Query,
+		"search_depth":   "basic",
+		"include_answer": true,
+		"max_results":    5,
+	})
+
+	req, err := http.NewRequest("POST", baseURL, bytes.NewReader(body))
+	if err != nil {
+		return TavilySearchResult{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return TavilySearchResult{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return TavilySearchResult{}, fmt.Errorf("tavily search failed: status %d", resp.StatusCode)
+	}
+
+	var result TavilySearchResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return TavilySearchResult{}, err
+	}
+	return result, nil
+}
+
+func (s *Store) TavilySearchTool() (tool.Tool, error) {
+	return functiontool.New(functiontool.Config{
+		Name:        "tavily_search",
+		Description: "Searches the web for current information using Tavily. Use this when the user asks about topics beyond their personal profile, such as restaurants, ingredients, nutrition facts, or food trends.",
+	}, func(ctx agent.Context, args TavilySearchArgs) (TavilySearchResult, error) {
+		return s.HandleTavilySearch(args)
 	})
 }

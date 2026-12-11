@@ -320,6 +320,32 @@ func main() {
 									resp = map[string]any{"plain_language_summary": result.SessionMeta.PlainLanguageSummary, "raw": string(raw)}
 								}
 							}
+						case "tavily_search":
+							var args tools.TavilySearchArgs
+							if json.Unmarshal(argsJSON, &args) == nil {
+								result, err := store.HandleTavilySearch(args)
+								if err != nil {
+									log.Printf("[WS] handleTavilySearch error: %v", err)
+									resp = map[string]any{"error": err.Error()}
+								} else {
+									results := make([]map[string]any, 0, len(result.Results))
+									for _, r := range result.Results {
+										results = append(results, map[string]any{"title": r.Title, "url": r.URL, "content": r.Content, "score": r.Score})
+									}
+									resp = map[string]any{"answer": result.Answer, "results": results}
+								}
+							}
+						case "remove_palate_anchor":
+							var args tools.RemoveAnchorArgs
+							if json.Unmarshal(argsJSON, &args) == nil {
+								result, err := store.HandleRemovePalateAnchor(args)
+								if err != nil {
+									log.Printf("[WS] handleRemovePalateAnchor error: %v", err)
+									resp = map[string]any{"error": err.Error()}
+								} else {
+									resp = map[string]any{"removed": result.Removed, "anchor_id": result.AnchorID, "dish_name": result.DishName, "remaining_anchors": result.Remaining}
+								}
+							}
 						}
 						if resp != nil {
 							if err := liveSess.SendToolResponse(fc.ID, fc.Name, resp); err != nil {

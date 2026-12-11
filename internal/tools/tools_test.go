@@ -1,6 +1,10 @@
 package tools
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -385,5 +389,197 @@ func TestConcurrentStoreAccess(t *testing.T) {
 	p := s.Snapshot()
 	if len(p.PalateAnchors) != 10 {
 		t.Errorf("expected 10 anchors under concurrency, got %d", len(p.PalateAnchors))
+	}
+}
+
+func TestRemovePalateAnchorByID(t *testing.T) {
+	s := testStore(t)
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{DishName: "Dish A", Role: profile.RoleAuthenticMatch})
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{DishName: "Dish B", Role: profile.RoleAuthenticMatch})
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{DishName: "Dish C", Role: profile.RoleAuthenticMatch})
+
+	p := s.Snapshot()
+	if len(p.PalateAnchors) != 3 {
+		t.Fatalf("expected 3 anchors, got %d", len(p.PalateAnchors))
+	}
+	if p.PalateAnchors[0].AnchorID == p.PalateAnchors[1].AnchorID || p.PalateAnchors[1].AnchorID == p.PalateAnchors[2].AnchorID {
+		t.Error("anchor IDs must be unique")
+	}
+
+	// Remove middle anchor by ID
+	out, err := s.HandleRemovePalateAnchor(RemoveAnchorArgs{AnchorID: p.PalateAnchors[1].AnchorID})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !out.Removed {
+		t.Error("expected removed=true")
+	}
+	if out.Remaining != 2 {
+		t.Errorf("expected 2 remaining anchors, got %d", out.Remaining)
+	}
+
+	p2 := s.Snapshot()
+	if len(p2.PalateAnchors) != 2 {
+		t.Fatalf("expected 2 anchors after removal, got %d", len(p2.PalateAnchors))
+	}
+	if p2.PalateAnchors[0].DishName != "Dish A" || p2.PalateAnchors[1].DishName != "Dish C" {
+		t.Errorf("unexpected anchors after removal: %v", p2.PalateAnchors)
+	}
+
+	// New anchor must not reuse a deleted ID
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{DishName: "Dish D", Role: profile.RoleAuthenticMatch})
+	p3 := s.Snapshot()
+	if len(p3.PalateAnchors) != 3 {
+		t.Fatalf("expected 3 anchors after re-add, got %d", len(p3.PalateAnchors))
+	}
+	ids := map[string]bool{}
+	for _, a := range p3.PalateAnchors {
+		if ids[a.AnchorID] {
+			t.Errorf("duplicate anchor_id %q after deletion/re-add", a.AnchorID)
+		}
+		ids[a.AnchorID] = true
+	}
+}
+
+func TestRemovePalateAnchorByDishName(t *testing.T) {
+	s := testStore(t)
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{DishName: "Dim Sum Yam Fritters", Role: profile.RoleAuthenticMatch})
+
+	out, err := s.HandleRemovePalateAnchor(RemoveAnchorArgs{DishName: "Dim Sum Yam Fritters"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !out.Removed {
+		t.Error("expected removed=true")
+	}
+	if out.DishName != "Dim Sum Yam Fritters" {
+		t.Errorf("removed dish_name = %q", out.DishName)
+	}
+
+	p := s.Snapshot()
+	if len(p.PalateAnchors) != 0 {
+		t.Errorf("expected 0 anchors after removal, got %d", len(p.PalateAnchors))
+	}
+}
+
+func TestRemovePalateAnchorNotFound(t *testing.T) {
+	s := testStore(t)
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{DishName: "Only Dish", Role: profile.RoleAuthenticMatch})
+
+	out, err := s.HandleRemovePalateAnchor(RemoveAnchorArgs{AnchorID: "anc_99"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out.Removed {
+		t.Error("expected removed=false for unknown anchor_id")
+	}
+
+	out2, err := s.HandleRemovePalateAnchor(RemoveAnchorArgs{DishName: "Non Existent"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if out2.Removed {
+		t.Error("expected removed=false for unknown dish_name")
+	}
+
+	p := s.Snapshot()
+	if len(p.PalateAnchors) != 1 {
+		t.Errorf("expected 1 anchor unchanged, got %d", len(p.PalateAnchors))
+	}
+}
+
+func TestRemovePalateAnchorEmpty(t *testing.T) {
+	s := testStore(t)
+	out, err := s.HandleRemovePalateAnchor(RemoveAnchorArgs{AnchorID: "anc_01"})
+	if err != nil {
+		t.Fatalf("unexpected error on empty store: %v", err)
+	}
+	if out.Removed {
+		t.Error("expected removed=false on empty store")
+	}
+}
+
+func TestTavilySearchMissingAPIKey(t *testing.T) {
+	oldKey := os.Getenv("TAVILY_API_KEY")
+	os.Unsetenv("TAVILY_API_KEY")
+	defer func() { os.Setenv("TAVILY_API_KEY", oldKey) }()
+
+	s := testStore(t)
+	_, err := s.HandleTavilySearch(TavilySearchArgs{Query: "best dim sum singapore"})
+	if err == nil {
+		t.Fatal("expected error when TAVILY_API_KEY is unset, got nil")
+	}
+	if !strings.Contains(err.Error(), "TAVILY_API_KEY not set") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestTavilySearchSuccess(t *testing.T) {
+	oldKey := os.Getenv("TAVILY_API_KEY")
+	os.Setenv("TAVILY_API_KEY", "test-key-123")
+	defer func() { os.Setenv("TAVILY_API_KEY", oldKey) }()
+
+	oldBaseURL := os.Getenv("TAVILY_BASE_URL")
+	defer func() { os.Setenv("TAVILY_BASE_URL", oldBaseURL) }()
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "expected POST", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"answer": "Dim sum is a style of Chinese cuisine.",
+			"results": []map[string]any{
+				{"title": "Dim Sum Guide", "url": "https://example.com/dimsum", "content": "Small bite-sized portions of food", "score": 0.95},
+				{"title": "Yum Cha History", "url": "https://example.com/yumcha", "content": "Cantonese tradition of dim sum", "score": 0.88},
+			},
+		})
+	}))
+	defer mockServer.Close()
+
+	os.Setenv("TAVILY_BASE_URL", mockServer.URL)
+
+	s := testStore(t)
+	result, err := s.HandleTavilySearch(TavilySearchArgs{Query: "dim sum"}, mockServer.Client())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Answer != "Dim sum is a style of Chinese cuisine." {
+		t.Errorf("answer = %q", result.Answer)
+	}
+	if len(result.Results) != 2 {
+		t.Errorf("expected 2 results, got %d", len(result.Results))
+	}
+	if result.Results[0].Title != "Dim Sum Guide" {
+		t.Errorf("first result title = %q", result.Results[0].Title)
+	}
+	if result.Results[0].Score != 0.95 {
+		t.Errorf("first result score = %v", result.Results[0].Score)
+	}
+}
+
+func TestTavilySearchHTTPError(t *testing.T) {
+	oldKey := os.Getenv("TAVILY_API_KEY")
+	os.Setenv("TAVILY_API_KEY", "test-key-123")
+	defer func() { os.Setenv("TAVILY_API_KEY", oldKey) }()
+
+	oldBaseURL := os.Getenv("TAVILY_BASE_URL")
+	defer func() { os.Setenv("TAVILY_BASE_URL", oldBaseURL) }()
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	defer mockServer.Close()
+
+	os.Setenv("TAVILY_BASE_URL", mockServer.URL)
+
+	s := testStore(t)
+	_, err := s.HandleTavilySearch(TavilySearchArgs{Query: "dim sum"}, mockServer.Client())
+	if err == nil {
+		t.Fatal("expected error for non-200 status, got nil")
+	}
+	if !strings.Contains(err.Error(), "status 429") {
+		t.Errorf("unexpected error: %v", err)
 	}
 }

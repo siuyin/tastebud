@@ -48,10 +48,14 @@ async function toggleVoice() {
       }
     } catch (err) {
       console.error('mic/audio setup failed:', err);
-      btn.classList.remove('live');
-      document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Mic access denied — use HTTPS or localhost, or type instead' });
-      ws.close();
-      ws = null;
+      audioCtx = null;
+      micStream = null;
+      document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Text mode — mic unavailable' });
+    }
+
+    // Kick off the model greeting so the conversation starts without waiting for audio input.
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ text: 'Please introduce yourself.' }));
     }
   };
 

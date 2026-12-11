@@ -155,6 +155,7 @@ type SessionMeta struct {
 	MaxTurnsLimit        int           `json:"max_turns_limit"`
 	Status               SessionStatus `json:"status"`
 	PlainLanguageSummary string        `json:"plain_language_summary,omitempty"`
+	AnchorCounter        int           `json:"anchor_counter,omitempty"`
 }
 
 var (

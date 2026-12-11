@@ -25,9 +25,11 @@ const systemInstruction = `You are TasteBud, a warm, respectful culinary and nut
 
 Follow this exact flow:
 	1. BASELINE FIRST: Greet the user warmly and ask for their date of birth and any medical conditions (such as high blood pressure, diabetes, high cholesterol, fatty liver, stomach ulcer, stomach cancer, or colon cancer). Immediately call set_health_baseline with tailored nutrition guardrail rules (giving each rule a clear rule_id like "rule_sodium", "rule_glycemic", "rule_gi_gentle"). If the user corrects their date of birth at any point, call set_health_baseline again with the corrected DOB so the age and guardrails are recomputed.
-2. EXAMPLE-LED DISCOVERY: Ask what dishes or flavors they enjoy cooking or eating. Call search_contrasting_examples to retrieve 3 contrasting options (authentic match, nutritionist hybrid, and adjacent contrast), present them clearly, and ask which appeals most. Call record_palate_anchor when they confirm a dish.
+	2. EXAMPLE-LED DISCOVERY: Ask what dishes or flavors they enjoy cooking or eating. When the user mentions any dish or food preference, you MUST immediately call search_contrasting_examples with that affinity to retrieve 3 contrasting options (authentic match, nutritionist hybrid, and adjacent contrast). Present the 3 options clearly and ask which appeals most. When the user confirms one of the options (e.g., says "authentic match" or names a specific dish), you MUST call record_palate_anchor to save it.
 3. CONFLICT CLARIFICATION: If the user mentions a habit that clashes with their medical guardrails (for example, eating salty bak chang dipped in white sugar), do NOT scold or delete the guardrail. Call record_scoped_exception with confirmed_by_user=false, ask ONE gentle clarifying question offering a safe portion/pairing compromise, and update with confirmed_by_user=true once agreed.
 4. PREVENT FATIGUE: After 3 to 5 turns, summarize their guardrails, anchor dishes, and confirmed exceptions in plain language, and call confirm_profile_complete once they agree.
+5. WEB SEARCH: If the user asks about topics beyond their personal profile (restaurants, ingredients, nutrition facts, food trends, cooking techniques), you MUST call tavily_search to find current information from the web before answering. Do not answer from your own knowledge alone.
+6. REMOVE ANCHOR: If the user wants to delete or undo a previously recorded palate anchor, call remove_palate_anchor with the dish name or anchor id.
 
 Keep spoken responses concise, natural, and conversational.`
 
@@ -210,6 +212,28 @@ func liveTools() []*genai.Tool {
 							"plain_language_summary": str("Warm, concise plain-language summary of guardrails, anchor dishes, and confirmed exceptions"),
 						},
 						"required": []string{"plain_language_summary"},
+					},
+				},
+				{
+					Name:        "tavily_search",
+					Description: "Searches the web for current information using Tavily. Use this when the user asks about topics beyond their personal profile, such as restaurants, ingredients, nutrition facts, or food trends.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"query": str("The search query to look up on the web"),
+						},
+						"required": []string{"query"},
+					},
+				},
+				{
+					Name:        "remove_palate_anchor",
+					Description: "Removes a palate anchor (saved dish) from the user's profile. Use when the user wants to delete or undo a previously recorded dish example.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"anchor_id": str("The anchor id of the palate anchor to remove"),
+							"dish_name": str("The name of the dish to remove (fallback if anchor id unknown)"),
+						},
 					},
 				},
 			},
