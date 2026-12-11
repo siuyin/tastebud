@@ -42,13 +42,10 @@ func newBroadcaster() *sseBroadcaster {
 func (b *sseBroadcaster) publish(p profile.Profile) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	log.Printf("[SSE] publish: %d subscribers", len(b.clients))
 	for ch := range b.clients {
 		select {
 		case ch <- p:
-			log.Printf("[SSE] publish: sent to client")
 		default:
-			log.Printf("[SSE] publish: channel full, dropping")
 		}
 	}
 }
@@ -167,32 +164,37 @@ func main() {
 
 	// Datastar SSE endpoint pushing live HTML fragments whenever ADK tools mutate profile state
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
-		log.Printf("[SSE] client connected: %s", r.RemoteAddr)
 		sse := datastar.NewSSE(w, r)
 		ch, unsub := bcast.subscribe()
 		defer unsub()
-		log.Printf("[SSE] client subscribed")
 
 		render := func(p profile.Profile) {
 			raw, _ := json.MarshalIndent(p, "", "  ")
+			condLen, ruleLen := 0, 0
+			age := 0
+			if p.Demographics != nil {
+				age = p.Demographics.ComputedAgeYears
+			}
+			if p.MedicalHistory != nil {
+				condLen = len(p.MedicalHistory.Conditions)
+			}
+			if p.AINutritionGuardrails != nil {
+				ruleLen = len(p.AINutritionGuardrails.Rules)
+			}
 			log.Printf("[SSE] render: profile updated (age=%d, conditions=%d, rules=%d, anchors=%d, exceptions=%d)",
-				len(p.Demographics.DateOfBirth), len(p.MedicalHistory.Conditions),
-				len(p.AINutritionGuardrails.Rules), len(p.PalateAnchors), len(p.ScopedExceptions))
+				age, condLen, ruleLen, len(p.PalateAnchors), len(p.ScopedExceptions))
 			var buf bytes.Buffer
 			_ = profileFragmentTmpl.Execute(&buf, struct {
 				profile.Profile
 				RawJSON string
 			}{Profile: p, RawJSON: string(raw)})
-			log.Printf("[SSE] render: %d bytes of HTML", buf.Len())
 			_ = sse.PatchElements(buf.String())
-			log.Printf("[SSE] render: sent to client")
 		}
 
 		render(store.Snapshot())
 		for {
 			select {
 			case <-r.Context().Done():
-				log.Printf("[SSE] client disconnected: %s", r.RemoteAddr)
 				return
 			case p := <-ch:
 				render(p)
@@ -217,7 +219,6 @@ func main() {
 			log.Printf("init live session: %v", err)
 			return
 		}
-		log.Printf("[WS] LiveSession created (model=%s voice=%s)", baseLiveCfg.ModelName, baseLiveCfg.VoiceName)
 
 		reqQ := tbAgent.NewLiveRequestQueue()
 		defer reqQ.Close()
@@ -226,22 +227,17 @@ func main() {
 		go func() {
 			err := liveSess.RunLive(ctx, reqQ, func(ev *session.Event) {
 				if ev.Content == nil {
-					log.Printf("[WS] RunLive callback: event has nil Content, skipping")
 					return
 				}
-				log.Printf("[WS] RunLive callback: event with %d part(s)", len(ev.Content.Parts))
-				for i, part := range ev.Content.Parts {
+				for _, part := range ev.Content.Parts {
 					if part.InlineData != nil && len(part.InlineData.Data) > 0 {
-						log.Printf("[WS] RunLive callback: sending %d bytes audio to browser", len(part.InlineData.Data))
 						if err := conn.WriteMessage(websocket.BinaryMessage, part.InlineData.Data); err != nil {
 							log.Printf("[WS] RunLive callback: WriteMessage error: %v", err)
 							return
 						}
 					} else if part.Text != "" {
-						log.Printf("[WS] RunLive callback: part %d text=%q", i, part.Text)
 					} else if part.FunctionCall != nil {
 						fc := part.FunctionCall
-						log.Printf("[WS] RunLive callback: part %d functionCall=%s args=%v", i, fc.Name, fc.Args)
 
 						// Execute the tool function to mutate the profile
 						argsJSON, _ := json.Marshal(fc.Args)
@@ -258,7 +254,6 @@ func main() {
 						case "search_contrasting_examples":
 							var args tools.SearchExamplesArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								log.Printf("[WS] dispatching search_contrasting_examples: affinity=%q", args.SpokenAffinity)
 								if _, err := store.HandleSearchExamples(args); err != nil {
 									log.Printf("[WS] handleSearchExamples error: %v", err)
 								}
@@ -266,8 +261,6 @@ func main() {
 						case "record_palate_anchor":
 							var args tools.RecordAnchorArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								log.Printf("[WS] dispatching record_palate_anchor: dish=%s role=%s affinities=%v",
-									args.DishName, args.Role, args.ExtractedAffinities)
 								if _, err := store.HandleRecordPalateAnchor(args); err != nil {
 									log.Printf("[WS] handleRecordPalateAnchor error: %v", err)
 								}
@@ -275,8 +268,6 @@ func main() {
 						case "record_scoped_exception":
 							var args tools.RecordExceptionArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								log.Printf("[WS] dispatching record_scoped_exception: trigger=%s rule=%s confirmed=%v",
-									args.TriggerDishOrContext, args.ConflictsWithRuleID, args.ConfirmedByUser)
 								if _, err := store.HandleRecordScopedException(args); err != nil {
 									log.Printf("[WS] handleRecordScopedException error: %v", err)
 								}
@@ -284,13 +275,10 @@ func main() {
 						case "confirm_profile_complete":
 							var args tools.ConfirmCompleteArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								log.Printf("[WS] dispatching confirm_profile_complete: summary=%q", args.PlainLanguageSummary)
 								if _, err := store.HandleConfirmProfileComplete(args); err != nil {
 									log.Printf("[WS] handleConfirmProfileComplete error: %v", err)
 								}
 							}
-						default:
-							log.Printf("[WS] RunLive callback: unknown function call: %s", fc.Name)
 						}
 					}
 				}
@@ -312,7 +300,6 @@ func main() {
 			}
 			switch msgType {
 			case websocket.BinaryMessage:
-				log.Printf("[WS] BinaryMessage received: %d bytes", len(payload))
 				reqQ.SendRealtime(&genai.Blob{
 					Data:     payload,
 					MIMEType: "audio/l16;rate=16000",
@@ -322,7 +309,6 @@ func main() {
 					Text string `json:"text"`
 				}
 				if json.Unmarshal(payload, &msg) == nil && msg.Text != "" {
-					log.Printf("[WS] TextMessage received: %q", msg.Text)
 					reqQ.SendContent(genai.NewContentFromText(msg.Text, genai.RoleUser))
 				}
 			}

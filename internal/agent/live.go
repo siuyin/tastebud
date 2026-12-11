@@ -100,6 +100,7 @@ func NewLiveSession(ctx context.Context, cfg LiveConfig, store *tools.Store) (*L
 		},
 		InputAudioTranscription:  &genai.AudioTranscriptionConfig{},
 		OutputAudioTranscription: &genai.AudioTranscriptionConfig{},
+		Tools:                    liveTools(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("connect gemini live: %w", err)
@@ -111,6 +112,109 @@ func NewLiveSession(ctx context.Context, cfg LiveConfig, store *tools.Store) (*L
 		config:  cfg,
 		store:   store,
 	}, nil
+}
+
+// liveTools returns the genai function declarations for the TasteBud profile
+// tools. Without these, Gemini Live can only mention the tools in text and can
+// never emit structured FunctionCall messages, so the health profile never updates.
+func liveTools() []*genai.Tool {
+	guardrailRuleSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"rule_id":             map[string]any{"type": "string", "description": "Clear rule id like rule_sodium"},
+			"category":            map[string]any{"type": "string", "description": "Guardrail category"},
+			"directive":           map[string]any{"type": "string", "description": "The dietary directive"},
+			"severity":            map[string]any{"type": "string", "description": "hard_limit, strong_guidance, or preventive_target"},
+			"rationale_condition": map[string]any{"type": "string", "description": "The medical condition motivating the rule"},
+		},
+		"required": []string{"rule_id", "category", "directive", "severity"},
+	}
+
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	arrStr := func(desc string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
+	}
+	boolean := func(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+
+	return []*genai.Tool{
+		{
+			FunctionDeclarations: []*genai.FunctionDeclaration{
+				{
+					Name:        "set_health_baseline",
+					Description: "Records the user's date of birth, computes their age, saves medical history, and persists AI-generated nutrition guardrails.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"date_of_birth": str("YYYY-MM-DD birth date"),
+							"conditions":    arrStr("List of medical conditions"),
+							"notes":         str("Optional clinical or medication context"),
+							"rules": map[string]any{
+								"type":        "array",
+								"items":       guardrailRuleSchema,
+								"description": "AI-generated nutrition guardrail rules",
+							},
+							"model_name": str("Model identifier generating the rules"),
+						},
+						"required": []string{"date_of_birth", "conditions", "rules", "model_name"},
+					},
+				},
+				{
+					Name:        "search_contrasting_examples",
+					Description: "Returns 3 contrasting dish examples (authentic_match, nutritionist_hybrid, adjacent_contrast) filtered against active medical guardrails.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"spoken_affinity": str("Extracted food or flavor affinity from user speech"),
+						},
+						"required": []string{"spoken_affinity"},
+					},
+				},
+				{
+					Name:        "record_palate_anchor",
+					Description: "Saves a confirmed dish example that the user selected or refined during conversation.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"dish_name":            str("Name of the dish"),
+							"role":                 str("authentic_match, nutritionist_hybrid, or adjacent_contrast"),
+							"extracted_affinities": arrStr("Flavor affinities extracted from speech"),
+							"preparation_notes":    str("Optional preparation notes"),
+						},
+						"required": []string{"dish_name", "role"},
+					},
+				},
+				{
+					Name:        "record_scoped_exception",
+					Description: "Records or confirms a dish-specific or context-bound exception without deleting global nutrition guardrails.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"scope":                   str("dish_specific, context_bound, or other"),
+							"conflict_type":           str("Type of conflict with guardrails"),
+							"conflicts_with_rule_id":  str("The guardrail rule id this exception conflicts with"),
+							"trigger_dish_or_context": str("The dish or context triggering the exception"),
+							"allowed_behavior":        str("What is allowed under this exception"),
+							"frequency_cap":           str("Optional frequency cap"),
+							"mitigation_pairing":      str("Safe pairing to mitigate risk"),
+							"confirmed_by_user":       boolean("Whether the user confirmed the exception"),
+						},
+						"required": []string{"scope", "conflict_type", "conflicts_with_rule_id", "trigger_dish_or_context", "allowed_behavior", "mitigation_pairing", "confirmed_by_user"},
+					},
+				},
+				{
+					Name:        "confirm_profile_complete",
+					Description: "Finalizes the TasteBud profile once the user confirms the plain-language summary.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"plain_language_summary": str("Warm, concise plain-language summary of guardrails, anchor dishes, and confirmed exceptions"),
+						},
+						"required": []string{"plain_language_summary"},
+					},
+				},
+			},
+		},
+	}
 }
 
 // LiveRequestQueue is a stub queue for sending realtime audio and content to Gemini Live.
@@ -205,6 +309,13 @@ func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, 
 
 		if onModelEvent != nil {
 			onModelEvent(event)
+		}
+
+		if event.Content == nil {
+		} else if serverMsg.ToolCall != nil {
+			for _, fc := range serverMsg.ToolCall.FunctionCalls {
+				log.Printf("[LIVE] tool call: %s args=%v", fc.Name, fc.Args)
+			}
 		}
 	}
 }
