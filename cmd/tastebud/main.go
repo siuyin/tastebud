@@ -372,6 +372,6 @@ func main() {
 
 	port := dflt.EnvString("PORT", "8080")
 	addr := ":" + port
-	log.Printf("TasteBud listening on http://localhost%s (model=%s, voice=%s)", addr, baseLiveCfg.ModelName, baseLiveCfg.VoiceName)
+	log.Printf("TasteBud listening on http://0.0.0.0%s (model=%s, voice=%s)", addr, baseLiveCfg.ModelName, baseLiveCfg.VoiceName)
 	log.Fatal(http.ListenAndServe(addr, mux))
 }
