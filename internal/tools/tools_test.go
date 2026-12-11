@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/siuyin/tastebud/internal/profile"
+	"public/internal/profile"
 )
 
 func testStore(t *testing.T) *Store {

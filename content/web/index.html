@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TasteBud — Voice Food &amp; Health Profile</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.5/bundles/datastar.js"></script>
+</head>
+<body data-signals="{micActive: false, statusText: 'Ready to talk'}" data-init="@get('/events')">
+  <header>
+    <div>
+      <h1>TasteBud</h1>
+      <p style="color: var(--text-2); font-size: var(--font-size-1);">Voice-guided palate &amp; nutrition profile</p>
+    </div>
+    <span class="badge" data-text="$statusText">Ready to talk</span>
+  </header>
+
+  <section class="controls">
+    <button class="mic-btn" id="micToggle" data-attr:data-active="$micActive" onclick="toggleVoice()">
+      <span data-text="$micActive ? 'Stop Voice Session' : 'Start Voice Session'">Start Voice Session</span>
+    </button>
+    <input type="text" id="textFallback" placeholder="Or type a message..." style="flex:1; padding: var(--size-2); border-radius: var(--radius-2);"
+           onkeydown="if(event.key==='Enter') sendText(this)" />
+  </section>
+
+  <!-- Datastar SSE targets patched live when ADK tools execute -->
+  <main class="grid" id="profile-view">
+    <article class="card" id="health-card">
+      <h2>Health Baseline &amp; AI Guardrails</h2>
+      <p style="color: var(--text-2);">Share your date of birth and medical history by voice to generate guardrails.</p>
+    </article>
+
+    <article class="card" id="anchors-card">
+      <h2>Confirmed Palate Anchors</h2>
+      <p style="color: var(--text-2);">Dishes selected during example-led turns will appear here.</p>
+    </article>
+
+    <article class="card" id="exceptions-card">
+      <h2>Scoped Exceptions</h2>
+      <p style="color: var(--text-2);">Personal habits preserved with safe pairing rules will appear here.</p>
+    </article>
+
+    <article class="card">
+      <h2>Live Profile JSON (v1 Schema)</h2>
+      <pre id="raw-json">{}</pre>
+    </article>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

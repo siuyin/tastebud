@@ -9,7 +9,7 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/siuyin/tastebud/internal/profile"
+	"public/internal/profile"
 )
 
 type Store struct {

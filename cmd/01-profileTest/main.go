@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/siuyin/dflt"
-	"github.com/siuyin/tastebud/internal/profile"
+	"public/internal/profile"
 )
 
 func main() {
