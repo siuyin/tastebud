@@ -24,7 +24,7 @@ async function toggleVoice() {
   }
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${location.host}/ws/live`);
+  ws = new WebSocket(`${proto}//${location.host}/ai/ws/live`);
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = async () => {
@@ -33,7 +33,7 @@ async function toggleVoice() {
     document.body.dataset.signals = JSON.stringify({ micActive: true, statusText: 'Connecting…' });
     try {
       audioCtx = new AudioContext({ sampleRate: 16000 });
-      await audioCtx.audioWorklet.addModule('/pcm-processor.js');
+      await audioCtx.audioWorklet.addModule('/ai/pcm-processor.js');
       micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
       const src = audioCtx.createMediaStreamSource(micStream);
       const worklet = new AudioWorkletNode(audioCtx, 'pcm-processor');

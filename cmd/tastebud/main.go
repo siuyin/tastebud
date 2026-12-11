@@ -124,7 +124,7 @@ func main() {
 	})
 
 	bcast := newBroadcaster()
-	var store *tools.Store
+	store := tools.NewStore("tb_user_01", bcast.publish)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +164,12 @@ func main() {
 
 	// Datastar SSE endpoint pushing live HTML fragments whenever ADK tools mutate profile state
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
+		// Disable QUIC/HTTP3 for SSE (Chrome ERR_QUIC_PROTOCOL_ERROR) and prevent proxy buffering
+		w.Header().Set("Alt-Svc", "clear")
+		w.Header().Set("Cache-Control", "no-cache, no-transform")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.Header().Set("Content-Type", "text/event-stream")
 		sse := datastar.NewSSE(w, r)
 		ch, unsub := bcast.subscribe()
 		defer unsub()
