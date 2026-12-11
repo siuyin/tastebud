@@ -3,6 +3,13 @@ let audioCtx = null;
 let micStream = null;
 let nextPlayTime = 0;
 
+function clearTranscript() {
+  const el = document.getElementById('transcript');
+  if (!el) return;
+  el.innerHTML = '';
+  lastInterimEl = null;
+}
+
 async function toggleVoice() {
   const btn = document.getElementById('micToggle');
   if (ws) {
@@ -10,6 +17,8 @@ async function toggleVoice() {
     ws = null;
     if (micStream) micStream.getTracks().forEach(t => t.stop());
     if (audioCtx) await audioCtx.close();
+    clearTranscript();
+    btn.classList.remove('live');
     document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Session ended' });
     return;
   }
@@ -19,6 +28,9 @@ async function toggleVoice() {
   ws.binaryType = 'arraybuffer';
 
   ws.onopen = async () => {
+    clearTranscript();
+    btn.classList.add('live');
+    document.body.dataset.signals = JSON.stringify({ micActive: true, statusText: 'Live' });
     audioCtx = new AudioContext({ sampleRate: 16000 });
     await audioCtx.audioWorklet.addModule('/pcm-processor.js');
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
@@ -29,6 +41,12 @@ async function toggleVoice() {
     };
     src.connect(worklet);
     nextPlayTime = audioCtx.currentTime;
+  };
+
+  ws.onclose = () => {
+    btn.classList.remove('live');
+    document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Ready to talk' });
+    ws = null;
   };
 
   ws.onmessage = async (event) => {

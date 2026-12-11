@@ -32,6 +32,23 @@ func NewStore(profileID string, onState func(profile.Profile)) *Store {
 	return &Store{prof: p, onState: onState}
 }
 
+// Reset clears all profile state back to the initial empty session and publishes it.
+func (s *Store) Reset() error {
+	return s.commit(func(p *profile.Profile) error {
+		*p = profile.Profile{
+			SchemaVersion: profile.DefaultSchemaVersion,
+			ProfileID:     p.ProfileID,
+			UpdatedAt:     time.Now().UTC(),
+			SessionMeta: &profile.SessionMeta{
+				TurnsCompleted: 0,
+				MaxTurnsLimit:  5,
+				Status:         profile.StatusInitialized,
+			},
+		}
+		return nil
+	})
+}
+
 func (s *Store) Snapshot() profile.Profile {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

@@ -124,7 +124,7 @@ func main() {
 	})
 
 	bcast := newBroadcaster()
-	store := tools.NewStore("tb_user_01", bcast.publish)
+	var store *tools.Store
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -214,6 +214,16 @@ func main() {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 
+		// Fresh profile store per WebSocket session so state is cleared between sessions
+		store = tools.NewStore("tb_user_01", bcast.publish)
+
+		// Reset profile state when this WS connection closes so the UI clears.
+		defer func() {
+			if err := store.Reset(); err != nil {
+				log.Printf("[WS] store reset on close: %v", err)
+			}
+		}()
+
 		liveSess, err := tbAgent.NewLiveSession(ctx, baseLiveCfg, store)
 		if err != nil {
 			log.Printf("init live session: %v", err)
@@ -245,14 +255,18 @@ func main() {
 						switch fc.Name {
 						case "set_health_baseline":
 							var args tools.SetBaselineArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
+							if json.Unmarshal(argsJSON, &args) != nil {
+								log.Printf("[WS] set_health_baseline: unmarshal error: %s", string(argsJSON))
+								resp = map[string]any{"error": "invalid arguments", "date_of_birth": ""}
+							} else {
 								log.Printf("[WS] dispatching set_health_baseline: dob=%s conditions=%v rules=%d model=%s",
 									args.DateOfBirth, args.Conditions, len(args.Rules), args.ModelName)
 								result, err := store.HandleSetHealthBaseline(args)
 								if err != nil {
 									log.Printf("[WS] handleSetHealthBaseline error: %v", err)
+									resp = map[string]any{"error": err.Error(), "date_of_birth": args.DateOfBirth}
 								} else {
-									resp = map[string]any{"computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status}
+									resp = map[string]any{"computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status, "date_of_birth": args.DateOfBirth}
 								}
 							}
 						case "search_contrasting_examples":

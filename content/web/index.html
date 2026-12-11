@@ -14,10 +14,11 @@
       <p style="color: var(--text-2); font-size: var(--font-size-1);">Voice-guided palate &amp; nutrition profile</p>
     </div>
     <span class="badge" data-text="$statusText">Ready to talk</span>
+    <span class="live-dot" data-attr:data-live="$micActive" aria-label="microphone live"></span>
   </header>
 
   <section class="controls">
-    <button class="mic-btn" id="micToggle" data-attr:data-active="$micActive" onclick="toggleVoice()">
+    <button class="mic-btn" id="micToggle" onclick="toggleVoice()">
       <span data-text="$micActive ? 'Stop Voice Session' : 'Start Voice Session'">Start Voice Session</span>
     </button>
     <input type="text" id="textFallback" placeholder="Or type a message..." style="flex:1; padding: var(--size-2); border-radius: var(--radius-2);"
