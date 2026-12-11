@@ -238,6 +238,19 @@ func (q *LiveRequestQueue) Close() {
 	close(q.done)
 }
 
+// SendToolResponse sends a function response back to Gemini Live for a given call ID.
+func (ls *LiveSession) SendToolResponse(id, name string, response map[string]any) error {
+	return ls.session.SendToolResponse(genai.LiveToolResponseInput{
+		FunctionResponses: []*genai.FunctionResponse{
+			{
+				ID:       id,
+				Name:     name,
+				Response: response,
+			},
+		},
+	})
+}
+
 // SendRealtime queues realtime input (e.g. PCM audio) for the live session.
 func (q *LiveRequestQueue) SendRealtime(blob *genai.Blob) {
 	select {
@@ -255,7 +268,7 @@ func (q *LiveRequestQueue) SendContent(content *genai.Content) {
 }
 
 // RunLive bridges bidirectional audio/text chunks from the browser WebSocket into Gemini Live.
-func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, onModelEvent func(*session.Event)) error {
+func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, onModelEvent func(*session.Event), onTranscription func(role, text string, interim bool)) error {
 	// Goroutine: pump inbound browser audio into Gemini Live
 	go func() {
 		for {
@@ -309,6 +322,19 @@ func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, 
 
 		if onModelEvent != nil {
 			onModelEvent(event)
+		}
+
+		if onTranscription != nil && serverMsg.ServerContent != nil {
+			sc := serverMsg.ServerContent
+			if sc.InputTranscription != nil && sc.InputTranscription.Text != "" {
+				onTranscription("user", sc.InputTranscription.Text, false)
+			}
+			if sc.InterimInputTranscription != nil && sc.InterimInputTranscription.Text != "" {
+				onTranscription("user", sc.InterimInputTranscription.Text, true)
+			}
+			if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" {
+				onTranscription("model", sc.OutputTranscription.Text, false)
+			}
 		}
 
 		if event.Content == nil {

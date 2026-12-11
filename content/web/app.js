@@ -32,7 +32,17 @@ async function toggleVoice() {
   };
 
   ws.onmessage = async (event) => {
-    if (typeof event.data === 'string') return;
+    if (typeof event.data === 'string') {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'input_transcription' || msg.type === 'output_transcription') {
+          renderTranscription(msg.type, msg.text, !!msg.interim);
+        }
+      } catch (e) {
+        // ignore non-JSON text frames
+      }
+      return;
+    }
     // Gemini Live returns 24kHz PCM16 mono audio
     const pcm16 = new Int16Array(event.data);
     const float32 = new Float32Array(pcm16.length);
@@ -55,4 +65,47 @@ function sendText(el) {
     ws.send(JSON.stringify({ text: el.value.trim() }));
     el.value = '';
   }
+}
+
+let lastInterimEl = null;
+
+function renderTranscription(type, text, interim) {
+  const el = document.getElementById('transcript');
+  if (!el) return;
+
+  const isInput = type === 'input_transcription';
+  const who = isInput ? 'You' : 'TasteBud';
+  const cls = isInput ? 'who-input' : 'who-model';
+
+  if (interim && isInput) {
+    if (lastInterimEl) {
+      lastInterimEl.querySelector('.text').textContent = text;
+    } else {
+      const entry = document.createElement('div');
+      entry.className = 'transcript-entry ' + cls + ' interim';
+      entry.innerHTML = '<span class="who">' + who + '</span><span class="text">' + escapeHtml(text) + '</span>';
+      el.appendChild(entry);
+      lastInterimEl = entry;
+    }
+    el.scrollTop = el.scrollHeight;
+    return;
+  }
+
+  // Final transcription: promote any pending interim entry to final, then append new entry
+  if (lastInterimEl) {
+    lastInterimEl.classList.remove('interim');
+    lastInterimEl = null;
+  }
+
+  const entry = document.createElement('div');
+  entry.className = 'transcript-entry ' + cls;
+  entry.innerHTML = '<span class="who">' + who + '</span><span class="text">' + escapeHtml(text) + '</span>';
+  el.appendChild(entry);
+  el.scrollTop = el.scrollHeight;
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
 }

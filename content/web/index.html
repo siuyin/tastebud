@@ -24,6 +24,9 @@
            onkeydown="if(event.key==='Enter') sendText(this)" />
   </section>
 
+  <!-- Live transcription of user speech and model responses -->
+  <div class="transcript" id="transcript" aria-live="polite"></div>
+
   <!-- Datastar SSE targets patched live when ADK tools execute -->
   <main class="grid" id="profile-view">
     <article class="card" id="health-card">

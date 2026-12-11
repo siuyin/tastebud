@@ -241,46 +241,87 @@ func main() {
 
 						// Execute the tool function to mutate the profile
 						argsJSON, _ := json.Marshal(fc.Args)
+						var resp map[string]any
 						switch fc.Name {
 						case "set_health_baseline":
 							var args tools.SetBaselineArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
 								log.Printf("[WS] dispatching set_health_baseline: dob=%s conditions=%v rules=%d model=%s",
 									args.DateOfBirth, args.Conditions, len(args.Rules), args.ModelName)
-								if _, err := store.HandleSetHealthBaseline(args); err != nil {
+								result, err := store.HandleSetHealthBaseline(args)
+								if err != nil {
 									log.Printf("[WS] handleSetHealthBaseline error: %v", err)
+								} else {
+									resp = map[string]any{"computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status}
 								}
 							}
 						case "search_contrasting_examples":
 							var args tools.SearchExamplesArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								if _, err := store.HandleSearchExamples(args); err != nil {
+								result, err := store.HandleSearchExamples(args)
+								if err != nil {
 									log.Printf("[WS] handleSearchExamples error: %v", err)
+								} else {
+									cands := make([]map[string]any, 0, len(result.Candidates))
+									for _, c := range result.Candidates {
+										cands = append(cands, map[string]any{"role": string(c.Role), "dish_name": c.DishName, "description": c.Description})
+									}
+									resp = map[string]any{"candidates": cands}
 								}
 							}
 						case "record_palate_anchor":
 							var args tools.RecordAnchorArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								if _, err := store.HandleRecordPalateAnchor(args); err != nil {
+								result, err := store.HandleRecordPalateAnchor(args)
+								if err != nil {
 									log.Printf("[WS] handleRecordPalateAnchor error: %v", err)
+								} else {
+									resp = result
 								}
 							}
 						case "record_scoped_exception":
 							var args tools.RecordExceptionArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								if _, err := store.HandleRecordScopedException(args); err != nil {
+								result, err := store.HandleRecordScopedException(args)
+								if err != nil {
 									log.Printf("[WS] handleRecordScopedException error: %v", err)
+								} else {
+									resp = result
 								}
 							}
 						case "confirm_profile_complete":
 							var args tools.ConfirmCompleteArgs
 							if json.Unmarshal(argsJSON, &args) == nil {
-								if _, err := store.HandleConfirmProfileComplete(args); err != nil {
+								result, err := store.HandleConfirmProfileComplete(args)
+								if err != nil {
 									log.Printf("[WS] handleConfirmProfileComplete error: %v", err)
+								} else {
+									raw, _ := json.Marshal(result)
+									resp = map[string]any{"plain_language_summary": result.SessionMeta.PlainLanguageSummary, "raw": string(raw)}
 								}
 							}
 						}
+						if resp != nil {
+							if err := liveSess.SendToolResponse(fc.ID, fc.Name, resp); err != nil {
+								log.Printf("[WS] SendToolResponse error for %s: %v", fc.Name, err)
+							}
+						}
 					}
+				}
+			}, func(role, text string, interim bool) {
+				msg := map[string]any{
+					"type": func() string {
+						if role == "user" {
+							return "input_transcription"
+						}
+						return "output_transcription"
+					}(),
+					"text":    text,
+					"interim": interim,
+				}
+				data, _ := json.Marshal(msg)
+				if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
+					log.Printf("[WS] transcription WriteMessage error: %v", err)
 				}
 			})
 			if err != nil {
