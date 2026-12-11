@@ -31,20 +31,28 @@ async function toggleVoice() {
     clearTranscript();
     btn.classList.add('live');
     document.body.dataset.signals = JSON.stringify({ micActive: true, statusText: 'Connecting…' });
-    audioCtx = new AudioContext({ sampleRate: 16000 });
-    await audioCtx.audioWorklet.addModule('/pcm-processor.js');
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
-    const src = audioCtx.createMediaStreamSource(micStream);
-    const worklet = new AudioWorkletNode(audioCtx, 'pcm-processor');
-    worklet.port.onmessage = (e) => {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(e.data);
-    };
-    src.connect(worklet);
-    nextPlayTime = audioCtx.currentTime;
+    try {
+      audioCtx = new AudioContext({ sampleRate: 16000 });
+      await audioCtx.audioWorklet.addModule('/pcm-processor.js');
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
+      const src = audioCtx.createMediaStreamSource(micStream);
+      const worklet = new AudioWorkletNode(audioCtx, 'pcm-processor');
+      worklet.port.onmessage = (e) => {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send(e.data);
+      };
+      src.connect(worklet);
+      nextPlayTime = audioCtx.currentTime;
 
-    // Kick off the model greeting so the conversation starts without waiting for audio input.
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ text: 'Please introduce yourself.' }));
+      // Kick off the model greeting so the conversation starts without waiting for audio input.
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ text: 'Please introduce yourself.' }));
+      }
+    } catch (err) {
+      console.error('mic/audio setup failed:', err);
+      btn.classList.remove('live');
+      document.body.dataset.signals = JSON.stringify({ micActive: false, statusText: 'Mic access denied — use HTTPS or localhost, or type instead' });
+      ws.close();
+      ws = null;
     }
   };
 
