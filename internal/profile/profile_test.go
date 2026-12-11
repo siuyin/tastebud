@@ -143,7 +143,7 @@ func TestValidate_Profile(t *testing.T) {
 		},
 		{
 			name:      "invalid schema version",
-			mutate:    func(p *Profile) { p.SchemaVersion = "2.0.0" },
+			mutate:    func(p *Profile) { p.SchemaVersion = "not-a-version" },
 			wantErr:   true,
 			errSubstr: "unsupported schema_version",
 		},

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const DefaultSchemaVersion = "1.1.0"
+const DefaultSchemaVersion = "0.0.1"
 
 type MedicalCondition string
 
@@ -158,8 +158,8 @@ type SessionMeta struct {
 }
 
 var (
-	v1SemverPattern = regexp.MustCompile(`^1\.[0-9]+\.[0-9]+$`)
-	turnPattern     = regexp.MustCompile(`^turn_[0-9]{2}$`)
+	semverPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	turnPattern   = regexp.MustCompile(`^turn_[0-9]{2}$`)
 )
 
 func ComputeAge(dob string, refDate time.Time) (int, error) {
@@ -178,8 +178,8 @@ func ComputeAge(dob string, refDate time.Time) (int, error) {
 }
 
 func (p Profile) Validate() error {
-	if !v1SemverPattern.MatchString(p.SchemaVersion) {
-		return fmt.Errorf("unsupported schema_version %q, want ^1.x.x", p.SchemaVersion)
+	if !semverPattern.MatchString(p.SchemaVersion) {
+		return fmt.Errorf("unsupported schema_version %q, want ^X.Y.Z", p.SchemaVersion)
 	}
 	if p.ProfileID == "" {
 		return errors.New("profile_id is required")

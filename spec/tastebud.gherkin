@@ -1,0 +1,58 @@
+Feature: Health-Grounded & Example-Led Spoken Preference Profile Construction
+
+  As an older adult building my personal food preference profile,
+  I want to establish my age and basic medical history first so an AI nutrition engine can generate appropriate dietary guardrails,
+  And then refine my palate by voice using concrete dish examples while preserving personal exceptions,
+  So that my meal recommendations safely support my health without erasing the foods and traditions I enjoy.
+
+  Scenario Outline: Capturing baseline demographics and medical history to generate AI nutrition guardrails
+    Given I am initializing my personal food and health profile
+    When I provide my date of birth "<date_of_birth>" (evaluated on "<reference_date>")
+    And I declare my basic medical history "<medical_history>"
+    Then the system should compute my age as "<computed_age>" years
+    And it should feed my age and medical history into the AI nutrition suggestion generator
+    And the AI nutrition engine should produce tailored dietary guardrails "<generated_guardrails>"
+    And it should persist these guardrails as baseline health constraints for subsequent preference turns
+
+    Examples:
+      | date_of_birth | reference_date | medical_history                                     | computed_age | generated_guardrails                                                                                      |
+      | 1962-06-28    | 2026-12-11     | high blood pressure, high cholesterol               | 64           | sodium <= 1500mg/day, potassium-rich greens, soluble fiber >= 25g/day, limit saturated fats, omega-3 2x/wk |
+      | 1958-11-15    | 2026-12-11     | type 2 diabetes, fatty liver                        | 68           | low glycemic index carbs, zero sugary drinks, lean protein >= 1.1g/kg, avoid deep-fried & refined starches |
+      | 1965-03-10    | 2026-12-11     | none (preventive healthy aging)                     | 61           | high protein for sarcopenia prevention, 50% non-starchy vegetables per meal, moderate sodium               |
+
+  Scenario Outline: Searching and presenting contrasting dish examples filtered by AI nutrition guardrails
+    Given my profile has baseline AI nutrition guardrails "<generated_guardrails>" derived from "<medical_history>"
+    When I speak "<spoken_utterance>"
+    Then the system should transcribe my speech and extract "<extracted_affinity>"
+    And it should retrieve and display 2 to 3 concrete dish examples tailored to both my palate and AI nutrition guardrails:
+      | role                | example_dish               |
+      | authentic_match     | <authentic_example>        |
+      | nutritionist_hybrid | <nutritionist_example>     |
+      | adjacent_contrast   | <contrast_example>         |
+    And it should ask me to refine which example best matches my taste
+
+    Examples:
+      | medical_history                       | generated_guardrails                                      | spoken_utterance                                                          | extracted_affinity                  | authentic_example                         | nutritionist_example                                    | contrast_example                     |
+      | high blood pressure, high cholesterol | sodium <= 1500mg/day, limit saturated fats, high fiber    | I enjoy savoury braised pork with preserved soy beans and soft cabbage    | braised pork, fermented soy beans   | Traditional Braised Pork Belly (Tau Eu Bak) | Lean Pork Loin & Napa Cabbage Low-Sodium Soybean Braise | Braised Chicken Thigh with Shiitake  |
+      | type 2 diabetes, fatty liver          | low glycemic load, lean protein, minimal added oil        | I like steamed fish, not too oily, with plenty of ginger and spring onion | steamed fish, ginger-scallion aroma | Cantonese Soy-Steamed Seabass             | Teochew Steamed Seabass with Ginger & Tomato (No Oil)   | Nonya Assam Steamed Fish (Light)     |
+
+  Scenario Outline: Detecting, clarifying, and preserving conflicting habits against AI nutrition guardrails
+    Given my AI nutrition engine enforces "<global_guardrail>" due to "<medical_history>"
+    When I state "<conflicting_utterance>" during a refinement turn
+    Then the system should flag a "<conflict_type>" conflict between "<global_guardrail>" and "<new_preference>"
+    And it should evaluate medical risk severity and ask a single clarification question offering "<clarification_options>"
+    When I confirm "<user_resolution>"
+    Then the system should record "<stored_rule>" with scope "<rule_scope>" and provenance "<turn_id>"
+    And it should keep "<global_guardrail>" active for all non-exempt meals
+
+    Examples:
+      | medical_history              | global_guardrail                          | conflicting_utterance                                             | conflict_type            | new_preference                   | clarification_options                                                                     | user_resolution                                      | stored_rule                                                                       | rule_scope    | turn_id |
+      | type 2 diabetes, fatty liver | low glycemic index / minimal added sugar  | I love eating salty bak chang dipped in white sugar               | dish_specific_exception  | salty bak chang with white sugar | keep as a portion-capped rare treat with tea & greens, or switch to savory chestnut filling| keep bak chang with sugar as an occasional treat     | allow half salty bak chang + max 1 tsp sugar (max 1x/2wks, pair unsweetened tea)  | dish_specific | turn_02 |
+      | high blood pressure          | sodium <= 1500mg/day, avoid cured foods   | Sometimes at night I still crave Teochew porridge with salted egg | temporal_context_tension | Teochew porridge with salted egg | cap at 1/2 salted egg with potassium-rich greens, or swap to steamed egg with minced pork | cap at 1/2 salted egg with blanched choy sum         | allow Teochew porridge + 1/2 salted egg + choy sum (supper only, low-sodium day)  | context_bound | turn_04 |
+
+  Scenario: Preventing interrogation fatigue and confirming health-aligned profile summary
+    Given I have completed 4 refinement turns in the current session
+    And my profile contains my computed age, medical history, AI nutrition guardrails, 5 anchor dishes, and 1 scoped exception
+    When the turn evaluation completes
+    Then the system should conclude the active elicitation session
+    And it should present a plain-language summary of my medical guardrails, anchor dishes, and portion-safe exceptions for my confirmation
