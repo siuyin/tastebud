@@ -30,7 +30,7 @@ async function toggleVoice() {
   ws.onopen = async () => {
     clearTranscript();
     btn.classList.add('live');
-    document.body.dataset.signals = JSON.stringify({ micActive: true, statusText: 'Live' });
+    document.body.dataset.signals = JSON.stringify({ micActive: true, statusText: 'Connecting…' });
     audioCtx = new AudioContext({ sampleRate: 16000 });
     await audioCtx.audioWorklet.addModule('/pcm-processor.js');
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
@@ -41,6 +41,11 @@ async function toggleVoice() {
     };
     src.connect(worklet);
     nextPlayTime = audioCtx.currentTime;
+
+    // Kick off the model greeting so the conversation starts without waiting for audio input.
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ text: 'Please introduce yourself.' }));
+    }
   };
 
   ws.onclose = () => {
@@ -79,9 +84,11 @@ async function toggleVoice() {
 }
 
 function sendText(el) {
-  if (ws && ws.readyState === WebSocket.OPEN && el.value.trim()) {
-    ws.send(JSON.stringify({ text: el.value.trim() }));
+  const text = el.value.trim();
+  if (ws && ws.readyState === WebSocket.OPEN && text) {
+    ws.send(JSON.stringify({ text }));
     el.value = '';
+    renderTranscription('input_transcription', text, false);
   }
 }
 

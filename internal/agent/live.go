@@ -269,7 +269,7 @@ func (q *LiveRequestQueue) SendContent(content *genai.Content) {
 
 // RunLive bridges bidirectional audio/text chunks from the browser WebSocket into Gemini Live.
 func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, onModelEvent func(*session.Event), onTranscription func(role, text string, interim bool)) error {
-	// Goroutine: pump inbound browser audio into Gemini Live
+	// Goroutine: pump inbound browser audio and text into Gemini Live
 	go func() {
 		for {
 			select {
@@ -281,6 +281,15 @@ func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, 
 					},
 				}); err != nil {
 					log.Printf("[LIVE] pump: SendRealtimeInput error: %v", err)
+					return
+				}
+			case content := <-liveReqQ.contentCh:
+				tc := true
+				if err := ls.session.SendClientContent(genai.LiveClientContentInput{
+					Turns:        []*genai.Content{content},
+					TurnComplete: &tc,
+				}); err != nil {
+					log.Printf("[LIVE] pump: SendClientContent error: %v", err)
 					return
 				}
 			case <-ctx.Done():
