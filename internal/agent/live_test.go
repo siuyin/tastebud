@@ -2,6 +2,7 @@ package agent
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"google.golang.org/genai"
@@ -120,6 +121,7 @@ func TestLiveToolsDeclaresSevenTools(t *testing.T) {
 		"confirm_profile_complete",
 		"tavily_search",
 		"remove_palate_anchor",
+		"get_user_profile",
 	}
 
 	if len(funcDecls) != len(expectedNames) {
@@ -170,55 +172,55 @@ func TestLiveToolsSchemasHaveRequiredFields(t *testing.T) {
 		t.Errorf("set_health_baseline required fields = %v, want 4", req)
 	}
 
-	// search_contrasting_examples requires spoken_affinity
+	// search_contrasting_examples requires profile_id, spoken_affinity
 	fd = decls["search_contrasting_examples"]
 	if fd == nil {
 		t.Fatal("search_contrasting_examples declaration not found")
 	}
 	req = requiredFields(fd)
-	if len(req) != 1 || req[0] != "spoken_affinity" {
-		t.Errorf("search_contrasting_examples required = %v, want [spoken_affinity]", req)
+	if len(req) != 2 || req[0] != "profile_id" || req[1] != "spoken_affinity" {
+		t.Errorf("search_contrasting_examples required = %v, want [profile_id spoken_affinity]", req)
 	}
 
-	// record_palate_anchor requires dish_name, role
+	// record_palate_anchor requires profile_id, dish_name, role
 	fd = decls["record_palate_anchor"]
 	if fd == nil {
 		t.Fatal("record_palate_anchor declaration not found")
 	}
 	req = requiredFields(fd)
-	if len(req) != 2 {
-		t.Errorf("record_palate_anchor required fields = %v, want 2", req)
+	if len(req) != 3 {
+		t.Errorf("record_palate_anchor required fields = %v, want 3", req)
 	}
 
-	// record_scoped_exception requires 7 fields
+	// record_scoped_exception requires profile_id + 7 fields
 	fd = decls["record_scoped_exception"]
 	if fd == nil {
 		t.Fatal("record_scoped_exception declaration not found")
 	}
 	req = requiredFields(fd)
-	expectedRequired := []string{"scope", "conflict_type", "conflicts_with_rule_id", "trigger_dish_or_context", "allowed_behavior", "mitigation_pairing", "confirmed_by_user"}
+	expectedRequired := []string{"profile_id", "scope", "conflict_type", "conflicts_with_rule_id", "trigger_dish_or_context", "allowed_behavior", "mitigation_pairing", "confirmed_by_user"}
 	if len(req) != len(expectedRequired) {
 		t.Errorf("record_scoped_exception required fields = %v, want %v", req, expectedRequired)
 	}
 
-	// confirm_profile_complete requires plain_language_summary
+	// confirm_profile_complete requires profile_id, plain_language_summary
 	fd = decls["confirm_profile_complete"]
 	if fd == nil {
 		t.Fatal("confirm_profile_complete declaration not found")
 	}
 	req = requiredFields(fd)
-	if len(req) != 1 || req[0] != "plain_language_summary" {
-		t.Errorf("confirm_profile_complete required = %v, want [plain_language_summary]", req)
+	if len(req) != 2 || req[0] != "profile_id" || req[1] != "plain_language_summary" {
+		t.Errorf("confirm_profile_complete required = %v, want [profile_id plain_language_summary]", req)
 	}
 
-	// tavily_search requires query
+	// tavily_search requires profile_id, query
 	fd = decls["tavily_search"]
 	if fd == nil {
 		t.Fatal("tavily_search declaration not found")
 	}
 	req = requiredFields(fd)
-	if len(req) != 1 || req[0] != "query" {
-		t.Errorf("tavily_search required = %v, want [query]", req)
+	if len(req) != 2 || req[0] != "profile_id" || req[1] != "query" {
+		t.Errorf("tavily_search required = %v, want [profile_id query]", req)
 	}
 
 	// remove_palate_anchor has no required fields
@@ -253,7 +255,16 @@ func TestLiveRequestQueueSendContent(t *testing.T) {
 }
 
 func TestLiveSessionConfigStored(t *testing.T) {
-	store := tools.NewStore("tb_user_01", nil)
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	store, err := tools.NewStore(dbPath, "tb_user_01", nil)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Logf("store close: %v", err)
+		}
+	})
 	sess := &LiveSession{
 		config: LiveConfig{
 			APIKey:    "test-key",

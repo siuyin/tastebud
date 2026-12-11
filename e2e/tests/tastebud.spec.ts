@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { spawn } from 'child_process';
+import { unlink } from 'fs/promises';
 
 test.use({ baseURL: process.env.STAGING_URL || 'http://localhost:8080' });
 
@@ -176,5 +178,138 @@ test.describe('TasteBud live voice profile', () => {
     // Transcript should be cleared
     await expect(page.locator('#transcript')).toBeEmpty();
     await expect(page.locator('.badge')).toContainText('Ready to talk');
+  });
+
+  test('profile persists across sessions', async ({ page }) => {
+    // Start first session
+    await page.locator('#micToggle').click();
+    await page.waitForTimeout(3000);
+
+    // Set health baseline to create profile data
+    await page.fill('#textFallback', 'My date of birth is 1962-06-28 and I have high blood pressure');
+    await page.press('#textFallback', 'Enter');
+
+    // Wait for SSE to update profile card
+    await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
+    await expect(page.locator('#health-card')).toContainText('high blood pressure', {
+      timeout: 10000,
+    });
+
+    // Stop session - UI should clear but profile store should persist
+    await page.locator('#micToggle').click();
+    await page.waitForTimeout(1000);
+
+    // Start a new session
+    await page.locator('#micToggle').click();
+    await page.waitForTimeout(3000);
+
+    // Profile data should still be present in UI (persisted across sessions)
+    await expect(page.locator('#health-card')).toContainText('64', { timeout: 10000 });
+    await expect(page.locator('#health-card')).toContainText('high blood pressure', {
+      timeout: 10000,
+    });
+
+    // Stop session
+    await page.locator('#micToggle').click();
+  });
+});
+
+test.describe('SQLite persistence across server restarts', () => {
+  const DB_PATH = '/tmp/tastebud-e2e-store.db';
+  const SERVER_PORT = 8081;
+  const SERVER_URL = `http://localhost:${SERVER_PORT}`;
+
+  let serverProc: ReturnType<typeof spawn> | null = null;
+
+  async function startServer(): Promise<void> {
+    // Clean up any previous DB
+    try {
+      await unlink(DB_PATH);
+    } catch {
+      // ignore if not exists
+    }
+
+    const env = { ...process.env, PORT: String(SERVER_PORT), TASTEBUD_DB_PATH: DB_PATH };
+    const serverBin = '/tmp/tastebud-host';
+    serverProc = spawn(serverBin, [], {
+      env,
+      cwd: '..',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    // Wait for server to be ready
+    for (let i = 0; i < 50; i++) {
+      try {
+        const res = await fetch(`${SERVER_URL}/`);
+        if (res.ok) {
+          return;
+        }
+      } catch {
+        // not ready yet
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    throw new Error(`Server did not become ready on ${SERVER_URL}`);
+  }
+
+  async function stopServer(): Promise<void> {
+    if (serverProc) {
+      serverProc.kill('SIGTERM');
+      try {
+        await new Promise<void>((resolve) => {
+          serverProc!.on('close', () => resolve());
+          setTimeout(() => resolve(), 5000);
+        });
+      } catch {
+        // ignore
+      }
+      serverProc = null;
+    }
+  }
+
+  test('profile data persists across server restart via SQLite', async ({ page }) => {
+    await startServer();
+
+    try {
+      await page.goto(SERVER_URL, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1500);
+
+      // Start voice session to establish WebSocket connection
+      await page.locator('#micToggle').click();
+      await page.waitForTimeout(2000);
+
+      // Provide a profile ID first (step 0 of system instruction)
+      await page.fill('#textFallback', 'alice-smith');
+      await page.press('#textFallback', 'Enter');
+      await page.waitForTimeout(2000);
+
+      // Set health baseline to create profile data in SQLite
+      await page.fill('#textFallback', 'My date of birth is 1962-06-28 and I have high blood pressure');
+      await page.press('#textFallback', 'Enter');
+
+      // Wait for SSE to update profile card
+      await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
+      await expect(page.locator('#health-card')).toContainText('high blood pressure', {
+        timeout: 10000,
+      });
+
+      // Stop the server (simulates server restart)
+      await stopServer();
+
+      // Restart the server with the same SQLite DB
+      await startServer();
+
+      // Navigate to a fresh page
+      await page.goto(SERVER_URL, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1500);
+
+      // Profile data should still be present (persisted via SQLite across restart)
+      await expect(page.locator('#health-card')).toContainText('64', { timeout: 10000 });
+      await expect(page.locator('#health-card')).toContainText('high blood pressure', {
+        timeout: 10000,
+      });
+    } finally {
+      await stopServer();
+    }
   });
 });

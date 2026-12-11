@@ -2,13 +2,17 @@ package tools
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
@@ -17,29 +21,119 @@ import (
 	"public/internal/profile"
 )
 
+const defaultDBPath = "store.db"
+
 type Store struct {
-	mu      sync.RWMutex
-	prof    profile.Profile
-	onState func(profile.Profile)
+	mu       sync.RWMutex
+	profiles map[string]*profile.Profile
+	onState  func(profile.Profile)
+	db       *sql.DB
 }
 
-func NewStore(profileID string, onState func(profile.Profile)) *Store {
-	p := profile.Profile{
-		SchemaVersion: profile.DefaultSchemaVersion,
-		ProfileID:     profileID,
-		UpdatedAt:     time.Now().UTC(),
-		SessionMeta: &profile.SessionMeta{
-			TurnsCompleted: 0,
-			MaxTurnsLimit:  5,
-			Status:         profile.StatusInitialized,
-		},
+func NewStore(dbPath string, initialProfileID string, onState func(profile.Profile)) (*Store, error) {
+	if dbPath == "" {
+		dbPath = defaultDBPath
 	}
-	return &Store{prof: p, onState: onState}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE IF NOT EXISTS profiles (
+			profile_id TEXT PRIMARY KEY,
+			schema_version TEXT NOT NULL,
+			updated_at   TEXT NOT NULL,
+			data         BLOB NOT NULL
+		)
+	`)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create table: %w", err)
+	}
+
+	s := &Store{
+		profiles: map[string]*profile.Profile{},
+		onState:  onState,
+		db:       db,
+	}
+
+	if err := s.loadAll(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("load profiles: %w", err)
+	}
+
+	// Ensure the initial profile exists even if the DB is empty
+	if _, ok := s.profiles[initialProfileID]; !ok {
+		p := &profile.Profile{
+			SchemaVersion: profile.DefaultSchemaVersion,
+			ProfileID:     initialProfileID,
+			UpdatedAt:     time.Now().UTC(),
+			SessionMeta: &profile.SessionMeta{
+				TurnsCompleted: 0,
+				MaxTurnsLimit:  5,
+				Status:         profile.StatusInitialized,
+			},
+		}
+		s.profiles[initialProfileID] = p
+		if err := s.saveProfile(p); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("save initial profile: %w", err)
+		}
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	if s.db != nil {
+		return s.db.Close()
+	}
+	return nil
+}
+
+func (s *Store) loadAll() error {
+	rows, err := s.db.Query("SELECT profile_id, data FROM profiles")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return err
+		}
+		var p profile.Profile
+		if err := json.Unmarshal(data, &p); err != nil {
+			return err
+		}
+		s.profiles[id] = &p
+	}
+	return rows.Err()
+}
+
+func (s *Store) saveProfile(p *profile.Profile) error {
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`
+		INSERT INTO profiles (profile_id, schema_version, updated_at, data)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(profile_id) DO UPDATE SET
+			schema_version = excluded.schema_version,
+			updated_at   = excluded.updated_at,
+			data         = excluded.data
+	`, p.ProfileID, p.SchemaVersion, p.UpdatedAt.Format(time.RFC3339), data)
+	return err
 }
 
 // Reset clears all profile state back to the initial empty session and publishes it.
 func (s *Store) Reset() error {
-	return s.commit(func(p *profile.Profile) error {
+	return s.commit("", func(p *profile.Profile) error {
 		*p = profile.Profile{
 			SchemaVersion: profile.DefaultSchemaVersion,
 			ProfileID:     p.ProfileID,
@@ -54,16 +148,40 @@ func (s *Store) Reset() error {
 	})
 }
 
-func (s *Store) Snapshot() profile.Profile {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.prof
-}
-
-func (s *Store) commit(mutate func(p *profile.Profile) error) error {
+// commit applies a mutation to the profile identified by profileID.
+// If profileID is empty, it operates on the first (default) profile.
+func (s *Store) commit(profileID string, mutate func(p *profile.Profile) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.prof
+
+	if profileID == "" {
+		// Default to first existing profile when no ID specified
+		for id := range s.profiles {
+			profileID = id
+			break
+		}
+		if profileID == "" {
+			profileID = "taste-bud-profile"
+		}
+	}
+
+	p, ok := s.profiles[profileID]
+	if !ok {
+		// Create a new empty profile if it doesn't exist
+		p = &profile.Profile{
+			SchemaVersion: profile.DefaultSchemaVersion,
+			ProfileID:     profileID,
+			UpdatedAt:     time.Now().UTC(),
+			SessionMeta: &profile.SessionMeta{
+				TurnsCompleted: 0,
+				MaxTurnsLimit:  5,
+				Status:         profile.StatusInitialized,
+			},
+		}
+		s.profiles[profileID] = p
+	}
+	next := *p // shallow copy
+	next.ProfileID = profileID
 	next.UpdatedAt = time.Now().UTC()
 	if err := mutate(&next); err != nil {
 		return err
@@ -71,16 +189,109 @@ func (s *Store) commit(mutate func(p *profile.Profile) error) error {
 	if err := next.Validate(); err != nil {
 		return err
 	}
-	s.prof = next
+	s.profiles[next.ProfileID] = &next
 	if s.onState != nil {
 		s.onState(next)
 	}
+	if err := s.saveProfile(&next); err != nil {
+		return fmt.Errorf("persist profile %q: %w", next.ProfileID, err)
+	}
 	return nil
+}
+
+// Snapshot returns a copy of the profile identified by profileID.
+// If profileID is empty, it returns the first profile in the map.
+func (s *Store) Snapshot(profileID string) profile.Profile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if profileID == "" {
+		// Default to first existing profile when no ID specified
+		for _, p := range s.profiles {
+			return *p
+		}
+	}
+
+	p, ok := s.profiles[profileID]
+	if !ok {
+		// Return empty profile for unknown ID
+		return profile.Profile{
+			SchemaVersion: profile.DefaultSchemaVersion,
+			ProfileID:     profileID,
+		}
+	}
+	return *p
+}
+
+// ProfileIDs returns all known profile IDs.
+func (s *Store) ProfileIDs() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := make([]string, 0, len(s.profiles))
+	for id := range s.profiles {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// HasProfile checks if a profile exists for the given ID.
+func (s *Store) HasProfile(profileID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.profiles[profileID]
+	return ok
+}
+
+// ReserveProfileID returns a unique profile ID based on the desired ID.
+// If the desired ID is already taken, a random 2-digit suffix is appended
+// (e.g., "alice-smith" -> "alice-smith-42") until an unused ID is found.
+// The returned ID is not registered; the caller is responsible for creating
+// the profile (e.g., via HandleSetHealthBaseline).
+func (s *Store) ReserveProfileID(desired string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if _, ok := s.profiles[desired]; !ok {
+		return desired
+	}
+
+	for attempt := 0; attempt < 100; attempt++ {
+		candidate := fmt.Sprintf("%s-%02d", desired, rand.IntN(100))
+		if _, ok := s.profiles[candidate]; !ok {
+			return candidate
+		}
+	}
+
+	// Fallback: append a larger random number if all 2-digit suffixes are taken
+	return fmt.Sprintf("%s-%d", desired, rand.IntN(10000))
+}
+
+// GetOrCreateProfile returns the profile for the given ID, creating it if needed.
+func (s *Store) GetOrCreateProfile(profileID string) *profile.Profile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	p, ok := s.profiles[profileID]
+	if !ok {
+		p = &profile.Profile{
+			SchemaVersion: profile.DefaultSchemaVersion,
+			ProfileID:     profileID,
+			UpdatedAt:     time.Now().UTC(),
+			SessionMeta: &profile.SessionMeta{
+				TurnsCompleted: 0,
+				MaxTurnsLimit:  5,
+				Status:         profile.StatusInitialized,
+			},
+		}
+		s.profiles[profileID] = p
+	}
+	return p
 }
 
 // --- Tool 1: SetHealthBaseline ---
 
 type SetBaselineArgs struct {
+	ProfileID   string                     `json:"profile_id" jsonschema:"The user's profile ID"`
 	DateOfBirth string                     `json:"date_of_birth" jsonschema:"YYYY-MM-DD birth date"`
 	Conditions  []profile.MedicalCondition `json:"conditions" jsonschema:"List of medical conditions: none, high_blood_pressure, type_2_diabetes, prediabetes, high_cholesterol, fatty_liver, gout, chronic_kidney_disease, stomach_ulcer, stomach_cancer, colon_cancer, gastrointestinal_other, other"`
 	Notes       string                     `json:"notes,omitempty" jsonschema:"Optional clinical or medication context"`
@@ -89,6 +300,7 @@ type SetBaselineArgs struct {
 }
 
 type SetBaselineResult struct {
+	ProfileID   string `json:"profile_id"`
 	ComputedAge int    `json:"computed_age_years"`
 	RuleCount   int    `json:"rule_count"`
 	Status      string `json:"status"`
@@ -99,7 +311,7 @@ func (s *Store) HandleSetHealthBaseline(args SetBaselineArgs) (SetBaselineResult
 	if err != nil {
 		return SetBaselineResult{}, err
 	}
-	err = s.commit(func(p *profile.Profile) error {
+	err = s.commit(args.ProfileID, func(p *profile.Profile) error {
 		p.Demographics = &profile.Demographics{
 			DateOfBirth:      args.DateOfBirth,
 			ComputedAgeYears: age,
@@ -122,6 +334,7 @@ func (s *Store) HandleSetHealthBaseline(args SetBaselineArgs) (SetBaselineResult
 		return SetBaselineResult{}, err
 	}
 	return SetBaselineResult{
+		ProfileID:   args.ProfileID,
 		ComputedAge: age,
 		RuleCount:   len(args.Rules),
 		Status:      string(profile.StatusInProgress),
@@ -140,6 +353,7 @@ func (s *Store) SetHealthBaselineTool() (tool.Tool, error) {
 // --- Tool 2: SearchContrastingExamples ---
 
 type SearchExamplesArgs struct {
+	ProfileID      string `json:"profile_id" jsonschema:"The user's profile ID"`
 	SpokenAffinity string `json:"spoken_affinity" jsonschema:"Extracted food or flavor affinity from user speech"`
 }
 
@@ -154,7 +368,7 @@ type SearchExamplesResult struct {
 }
 
 func (s *Store) HandleSearchExamples(args SearchExamplesArgs, httpClient ...*http.Client) (SearchExamplesResult, error) {
-	prof := s.Snapshot()
+	prof := s.Snapshot(args.ProfileID)
 	hasGI := false
 	if prof.MedicalHistory != nil {
 		for _, c := range prof.MedicalHistory.Conditions {
@@ -276,6 +490,7 @@ func (s *Store) SearchExamplesTool() (tool.Tool, error) {
 // --- Tool 3: RecordPalateAnchor ---
 
 type RecordAnchorArgs struct {
+	ProfileID           string                  `json:"profile_id" jsonschema:"The user's profile ID"`
 	DishName            string                  `json:"dish_name"`
 	Role                profile.DishExampleRole `json:"role"`
 	ExtractedAffinities []string                `json:"extracted_affinities"`
@@ -284,7 +499,7 @@ type RecordAnchorArgs struct {
 
 func (s *Store) HandleRecordPalateAnchor(args RecordAnchorArgs) (map[string]any, error) {
 	var turnID string
-	err := s.commit(func(p *profile.Profile) error {
+	err := s.commit(args.ProfileID, func(p *profile.Profile) error {
 		if p.SessionMeta == nil {
 			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
 		}
@@ -328,8 +543,9 @@ func (s *Store) RecordPalateAnchorTool() (tool.Tool, error) {
 // --- Tool 3b: RemovePalateAnchor ---
 
 type RemoveAnchorArgs struct {
-	AnchorID string `json:"anchor_id" jsonschema:"The anchor id of the palate anchor to remove"`
-	DishName string `json:"dish_name" jsonschema:"The name of the dish to remove (fallback if anchor id unknown)"`
+	ProfileID string `json:"profile_id" jsonschema:"The user's profile ID"`
+	AnchorID  string `json:"anchor_id" jsonschema:"The anchor id of the palate anchor to remove"`
+	DishName  string `json:"dish_name" jsonschema:"The name of the dish to remove (fallback if anchor id unknown)"`
 }
 
 type RemoveAnchorResult struct {
@@ -341,7 +557,7 @@ type RemoveAnchorResult struct {
 
 func (s *Store) HandleRemovePalateAnchor(args RemoveAnchorArgs) (RemoveAnchorResult, error) {
 	result := RemoveAnchorResult{Removed: false, AnchorID: args.AnchorID, DishName: args.DishName}
-	err := s.commit(func(p *profile.Profile) error {
+	err := s.commit(args.ProfileID, func(p *profile.Profile) error {
 		if p.PalateAnchors == nil {
 			return nil
 		}
@@ -384,6 +600,7 @@ func (s *Store) RemovePalateAnchorTool() (tool.Tool, error) {
 // --- Tool 4: RecordScopedException ---
 
 type RecordExceptionArgs struct {
+	ProfileID            string                 `json:"profile_id" jsonschema:"The user's profile ID"`
 	Scope                profile.ExceptionScope `json:"scope"`
 	ConflictType         profile.ConflictType   `json:"conflict_type"`
 	ConflictsWithRuleID  string                 `json:"conflicts_with_rule_id"`
@@ -395,7 +612,7 @@ type RecordExceptionArgs struct {
 }
 
 func (s *Store) HandleRecordScopedException(args RecordExceptionArgs) (map[string]any, error) {
-	err := s.commit(func(p *profile.Profile) error {
+	err := s.commit(args.ProfileID, func(p *profile.Profile) error {
 		if p.SessionMeta == nil {
 			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
 		}
@@ -456,11 +673,12 @@ func (s *Store) RecordScopedExceptionTool() (tool.Tool, error) {
 // --- Tool 5: ConfirmProfileComplete ---
 
 type ConfirmCompleteArgs struct {
+	ProfileID            string `json:"profile_id" jsonschema:"The user's profile ID"`
 	PlainLanguageSummary string `json:"plain_language_summary" jsonschema:"Warm, concise plain-language summary of guardrails, anchor dishes, and confirmed exceptions"`
 }
 
 func (s *Store) HandleConfirmProfileComplete(args ConfirmCompleteArgs) (profile.Profile, error) {
-	err := s.commit(func(p *profile.Profile) error {
+	err := s.commit(args.ProfileID, func(p *profile.Profile) error {
 		if p.SessionMeta == nil {
 			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
 		}
@@ -471,7 +689,7 @@ func (s *Store) HandleConfirmProfileComplete(args ConfirmCompleteArgs) (profile.
 	if err != nil {
 		return profile.Profile{}, err
 	}
-	return s.Snapshot(), nil
+	return s.Snapshot(args.ProfileID), nil
 }
 
 func (s *Store) ConfirmProfileCompleteTool() (tool.Tool, error) {
@@ -486,7 +704,8 @@ func (s *Store) ConfirmProfileCompleteTool() (tool.Tool, error) {
 // --- Tool 6: TavilyWebSearch ---
 
 type TavilySearchArgs struct {
-	Query string `json:"query" jsonschema:"The search query to look up on the web"`
+	ProfileID string `json:"profile_id" jsonschema:"The user's profile ID"`
+	Query     string `json:"query" jsonschema:"The search query to look up on the web"`
 }
 
 type TavilyResult struct {
@@ -554,5 +773,64 @@ func (s *Store) TavilySearchTool() (tool.Tool, error) {
 		Description: "Searches the web for current information using Tavily. Use this when the user asks about topics beyond their personal profile, such as restaurants, ingredients, nutrition facts, or food trends.",
 	}, func(ctx agent.Context, args TavilySearchArgs) (TavilySearchResult, error) {
 		return s.HandleTavilySearch(args)
+	})
+}
+
+// --- Tool 7: GetUserProfile ---
+
+type GetProfileArgs struct {
+	ProfileID string `json:"profile_id" jsonschema:"The user's profile ID to look up"`
+}
+
+type GetProfileResult struct {
+	Found          bool                       `json:"found"`
+	ProfileID      string                     `json:"profile_id,omitempty"`
+	DateOfBirth    string                     `json:"date_of_birth,omitempty"`
+	ComputedAge    int                        `json:"computed_age,omitempty"`
+	Conditions     []profile.MedicalCondition `json:"conditions,omitempty"`
+	Notes          string                     `json:"notes,omitempty"`
+	Rules          []profile.GuardrailRule    `json:"rules,omitempty"`
+	PalateAnchors  []profile.PalateAnchor     `json:"palate_anchors,omitempty"`
+	Exceptions     []profile.ScopedException  `json:"exceptions,omitempty"`
+	Status         string                     `json:"status,omitempty"`
+	TurnsCompleted int                        `json:"turns_completed,omitempty"`
+}
+
+func (s *Store) HandleGetProfile(args GetProfileArgs) (GetProfileResult, error) {
+	result := GetProfileResult{Found: false}
+
+	if !s.HasProfile(args.ProfileID) {
+		return result, nil
+	}
+
+	p := s.Snapshot(args.ProfileID)
+	result.Found = true
+	result.ProfileID = p.ProfileID
+	if p.Demographics != nil {
+		result.DateOfBirth = p.Demographics.DateOfBirth
+		result.ComputedAge = p.Demographics.ComputedAgeYears
+	}
+	if p.MedicalHistory != nil {
+		result.Conditions = p.MedicalHistory.Conditions
+		result.Notes = p.MedicalHistory.Notes
+	}
+	if p.AINutritionGuardrails != nil {
+		result.Rules = p.AINutritionGuardrails.Rules
+	}
+	result.PalateAnchors = p.PalateAnchors
+	result.Exceptions = p.ScopedExceptions
+	if p.SessionMeta != nil {
+		result.Status = string(p.SessionMeta.Status)
+		result.TurnsCompleted = p.SessionMeta.TurnsCompleted
+	}
+	return result, nil
+}
+
+func (s *Store) GetProfileTool() (tool.Tool, error) {
+	return functiontool.New(functiontool.Config{
+		Name:        "get_user_profile",
+		Description: "Retrieves an existing user health and palate profile by profile ID. Use this when the user identifies themselves or when you need to review their current profile data, such as age, medical conditions, nutrition guardrails, palate anchors, or confirmed exceptions.",
+	}, func(ctx agent.Context, args GetProfileArgs) (GetProfileResult, error) {
+		return s.HandleGetProfile(args)
 	})
 }

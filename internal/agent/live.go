@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -24,12 +25,14 @@ const (
 const systemInstruction = `You are TasteBud, a warm, respectful culinary and nutrition companion helping an older adult build their personal food preference profile by voice.
 
 Follow this exact flow:
-	1. BASELINE FIRST: Greet the user warmly and ask for their date of birth and any medical conditions (such as high blood pressure, diabetes, high cholesterol, fatty liver, stomach ulcer, stomach cancer, or colon cancer). Immediately call set_health_baseline with tailored nutrition guardrail rules (giving each rule a clear rule_id like "rule_sodium", "rule_glycemic", "rule_gi_gentle"). If the user corrects their date of birth at any point, call set_health_baseline again with the corrected DOB so the age and guardrails are recomputed. Your introduction greeting must be exactly one sentence.
-	2. EXAMPLE-LED DISCOVERY: Ask what dishes or flavors they enjoy cooking or eating. When the user mentions any dish or food preference, you MUST immediately call search_contrasting_examples with that affinity to retrieve 3 contrasting options (authentic match, nutritionist hybrid, and adjacent contrast). Present the 3 options clearly and ask which appeals most. When the user confirms one of the options (e.g., says "authentic match" or names a specific dish), you MUST call record_palate_anchor to save it.
-3. CONFLICT CLARIFICATION: If the user mentions a habit that clashes with their medical guardrails (for example, eating salty bak chang dipped in white sugar), do NOT scold or delete the guardrail. Call record_scoped_exception with confirmed_by_user=false, ask ONE gentle clarifying question offering a safe portion/pairing compromise, and update with confirmed_by_user=true once agreed.
-4. PREVENT FATIGUE: After 3 to 5 turns, summarize their guardrails, anchor dishes, and confirmed exceptions in plain language, and call confirm_profile_complete once they agree.
-5. WEB SEARCH: If the user asks about topics beyond their personal profile (restaurants, ingredients, nutrition facts, food trends, cooking techniques), you MUST call tavily_search to find current information from the web before answering. Do not answer from your own knowledge alone.
-6. REMOVE ANCHOR: If the user wants to delete or undo a previously recorded palate anchor, call remove_palate_anchor with the dish name or anchor id.
+	0. PROFILE ID ENTRY: At the very start of the interaction, ask the user to type in their profile ID (not spoken aloud — typed input only). Use this profile ID to call get_user_profile to retrieve their existing health and palate profile before proceeding.
+	1. PROFILE LOOKUP: If the user provides a profile ID or identifies themselves, call get_user_profile with that profile ID to retrieve their existing health and palate profile. Review their current age, medical conditions, nutrition guardrails, palate anchors, and confirmed exceptions before proceeding.
+	2. BASELINE FIRST: Greet the user warmly (exactly one sentence) and ask for their date of birth and any medical conditions (such as high blood pressure, diabetes, high cholesterol, fatty liver, stomach ulcer, stomach cancer, or colon cancer). Immediately call set_health_baseline with tailored nutrition guardrail rules (giving each rule a clear rule_id like "rule_sodium", "rule_glycemic", "rule_gi_gentle"). After saving, tell the user their profile ID so they can reference it later. If the user corrects their date of birth at any point, call set_health_baseline again with the corrected DOB so the age and guardrails are recomputed.
+	3. EXAMPLE-LED DISCOVERY: Ask what dishes or flavors they enjoy cooking or eating. When the user mentions any dish or food preference, you MUST immediately call search_contrasting_examples with that affinity to retrieve 3 contrasting options (authentic match, nutritionist hybrid, and adjacent contrast). Present the 3 options clearly and ask which appeals most. When the user confirms one of the options (e.g., says "authentic match" or names a specific dish), you MUST call record_palate_anchor to save it.
+	4. CONFLICT CLARIFICATION: If the user mentions a habit that clashes with their medical guardrails (for example, eating salty bak chang dipped in white sugar), do NOT scold or delete the guardrail. Call record_scoped_exception with confirmed_by_user=false, ask ONE gentle clarifying question offering a safe portion/pairing compromise, and update with confirmed_by_user=true once agreed.
+	5. PREVENT FATIGUE: After 3 to 5 turns, summarize their guardrails, anchor dishes, and confirmed exceptions in plain language, and call confirm_profile_complete once they agree.
+	6. WEB SEARCH: If the user asks about topics beyond their personal profile (restaurants, ingredients, nutrition facts, food trends, cooking techniques), you MUST call tavily_search to find current information from the web before answering. Do not answer from your own knowledge alone.
+	7. REMOVE ANCHOR: If the user wants to delete or undo a previously recorded palate anchor, call remove_palate_anchor with the dish name or anchor id.
 
 Keep spoken responses concise, natural, and conversational.`
 
@@ -65,6 +68,7 @@ type LiveSession struct {
 	session *genai.Session
 	config  LiveConfig
 	store   *tools.Store
+	mu      sync.Mutex
 }
 
 func NewLiveSession(ctx context.Context, cfg LiveConfig, store *tools.Store) (*LiveSession, error) {
@@ -147,6 +151,7 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
+							"profile_id":    str("The user's profile ID"),
 							"date_of_birth": str("YYYY-MM-DD birth date"),
 							"conditions":    arrStr("List of medical conditions"),
 							"notes":         str("Optional clinical or medication context"),
@@ -166,9 +171,10 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
+							"profile_id":      str("The user's profile ID"),
 							"spoken_affinity": str("Extracted food or flavor affinity from user speech"),
 						},
-						"required": []string{"spoken_affinity"},
+						"required": []string{"profile_id", "spoken_affinity"},
 					},
 				},
 				{
@@ -177,12 +183,13 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
+							"profile_id":           str("The user's profile ID"),
 							"dish_name":            str("Name of the dish"),
 							"role":                 str("authentic_match, nutritionist_hybrid, or adjacent_contrast"),
 							"extracted_affinities": arrStr("Flavor affinities extracted from speech"),
 							"preparation_notes":    str("Optional preparation notes"),
 						},
-						"required": []string{"dish_name", "role"},
+						"required": []string{"profile_id", "dish_name", "role"},
 					},
 				},
 				{
@@ -191,6 +198,7 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
+							"profile_id":              str("The user's profile ID"),
 							"scope":                   str("dish_specific, context_bound, or other"),
 							"conflict_type":           str("Type of conflict with guardrails"),
 							"conflicts_with_rule_id":  str("The guardrail rule id this exception conflicts with"),
@@ -200,7 +208,7 @@ func liveTools() []*genai.Tool {
 							"mitigation_pairing":      str("Safe pairing to mitigate risk"),
 							"confirmed_by_user":       boolean("Whether the user confirmed the exception"),
 						},
-						"required": []string{"scope", "conflict_type", "conflicts_with_rule_id", "trigger_dish_or_context", "allowed_behavior", "mitigation_pairing", "confirmed_by_user"},
+						"required": []string{"profile_id", "scope", "conflict_type", "conflicts_with_rule_id", "trigger_dish_or_context", "allowed_behavior", "mitigation_pairing", "confirmed_by_user"},
 					},
 				},
 				{
@@ -209,9 +217,10 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
+							"profile_id":             str("The user's profile ID"),
 							"plain_language_summary": str("Warm, concise plain-language summary of guardrails, anchor dishes, and confirmed exceptions"),
 						},
-						"required": []string{"plain_language_summary"},
+						"required": []string{"profile_id", "plain_language_summary"},
 					},
 				},
 				{
@@ -220,9 +229,10 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"query": str("The search query to look up on the web"),
+							"profile_id": str("The user's profile ID"),
+							"query":      str("The search query to look up on the web"),
 						},
-						"required": []string{"query"},
+						"required": []string{"profile_id", "query"},
 					},
 				},
 				{
@@ -231,9 +241,21 @@ func liveTools() []*genai.Tool {
 					ParametersJsonSchema: map[string]any{
 						"type": "object",
 						"properties": map[string]any{
-							"anchor_id": str("The anchor id of the palate anchor to remove"),
-							"dish_name": str("The name of the dish to remove (fallback if anchor id unknown)"),
+							"profile_id": str("The user's profile ID"),
+							"anchor_id":  str("The anchor id of the palate anchor to remove"),
+							"dish_name":  str("The name of the dish to remove (fallback if anchor id unknown)"),
 						},
+					},
+				},
+				{
+					Name:        "get_user_profile",
+					Description: "Retrieves an existing user health and palate profile by profile ID. Use this when the user identifies themselves or when you need to review their current profile data, such as age, medical conditions, nutrition guardrails, palate anchors, or confirmed exceptions.",
+					ParametersJsonSchema: map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"profile_id": str("The user's profile ID to look up"),
+						},
+						"required": []string{"profile_id"},
 					},
 				},
 			},
@@ -264,6 +286,8 @@ func (q *LiveRequestQueue) Close() {
 
 // SendToolResponse sends a function response back to Gemini Live for a given call ID.
 func (ls *LiveSession) SendToolResponse(id, name string, response map[string]any) error {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
 	return ls.session.SendToolResponse(genai.LiveToolResponseInput{
 		FunctionResponses: []*genai.FunctionResponse{
 			{
@@ -298,24 +322,30 @@ func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, 
 		for {
 			select {
 			case blob := <-liveReqQ.realtimeCh:
+				ls.mu.Lock()
 				if err := ls.session.SendRealtimeInput(genai.LiveRealtimeInput{
 					Audio: &genai.Blob{
 						Data:     blob.Data,
 						MIMEType: "audio/l16;rate=16000",
 					},
 				}); err != nil {
+					ls.mu.Unlock()
 					log.Printf("[LIVE] pump: SendRealtimeInput error: %v", err)
 					return
 				}
+				ls.mu.Unlock()
 			case content := <-liveReqQ.contentCh:
 				tc := true
+				ls.mu.Lock()
 				if err := ls.session.SendClientContent(genai.LiveClientContentInput{
 					Turns:        []*genai.Content{content},
 					TurnComplete: &tc,
 				}); err != nil {
+					ls.mu.Unlock()
 					log.Printf("[LIVE] pump: SendClientContent error: %v", err)
 					return
 				}
+				ls.mu.Unlock()
 			case <-ctx.Done():
 				return
 			case <-liveReqQ.done:

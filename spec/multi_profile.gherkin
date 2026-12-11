@@ -1,0 +1,101 @@
+Feature: Multi-Profile ID Access for Parallel User Sessions
+
+  As TasteBud supporting many older adults in parallel sessions,
+  I want each user to have a persistent, speech-friendly profile ID,
+  So that the live voice model can look up any user's existing profile
+  by ID across sessions without losing data between concurrent users.
+
+  Background:
+    Given the TasteBud server is running with multiple concurrent WebSocket sessions
+    And the profile store is initialized as an empty multi-profile map
+
+  Scenario: The model asks for a typed profile ID at the start of the interaction
+    Given a new WebSocket connection opens
+    When the model greets the user
+    Then the model should ask the user to type in their profile ID
+    And the profile ID request should not be spoken aloud (typed input only)
+    And the typed profile ID should be usable to call get_user_profile for retrieval
+
+  Scenario: The model retrieves an existing user profile by profile ID
+    Given user "alice-smith" has a stored profile with:
+      | field           | value                          |
+      | date_of_birth   | 1942-03-15                     |
+      | conditions      | high blood pressure            |
+      | computed_age    | 84                             |
+      | rules           | sodium <= 1500mg/day           |
+    When the model calls get_user_profile with profile_id "alice-smith"
+    Then the response should contain found=true
+    And profile_id should be "alice-smith"
+    And date_of_birth should be "1942-03-15"
+    And computed_age should be 84
+    And conditions should contain "high blood pressure"
+    And rules should contain "sodium <= 1500mg/day"
+
+  Scenario: Reserved profile ID appends a random 2-digit suffix when ID is taken
+    Given profile_id "alice-smith" is already taken
+    When the model requests profile_id "alice-smith"
+    Then the returned ID should not equal "alice-smith"
+    And the returned ID should start with "alice-smith-"
+    And the returned ID should end with a 2-digit number
+    And the returned ID should not already be taken
+  Scenario: The model reports not found for an unknown profile ID
+    Given no stored profile exists for profile_id "unknown-user-123"
+    When the model calls get_user_profile with profile_id "unknown-user-123"
+    Then the response should contain found=false
+
+  Scenario: Multiple users can have independent profiles in parallel
+    Given user "bob-jones" has profile with date_of_birth "1938-07-22" and conditions ["diabetes"]
+    And user "carol-lee" has profile with date_of_birth "1945-11-08" and conditions ["high cholesterol"]
+    When the model retrieves profile_id "bob-jones"
+    Then computed_age should be 88
+    And conditions should contain "diabetes"
+    When the model retrieves profile_id "carol-lee"
+    Then computed_age should be 81
+    And conditions should contain "high cholesterol"
+
+  Scenario: Profile ID is speech-friendly (no special characters)
+    Given a new profile is created with profile_id "taste-bud-profile"
+    When the model speaks the profile ID aloud
+    Then it should be pronounceable as "taste bud profile"
+    And it should contain no spaces or special symbols
+
+  Scenario: Profile data persists across separate WebSocket sessions
+    Given user "david-kim" sets health baseline with date_of_birth "1950-01-01"
+    And condition "stomach ulcer"
+    When the WebSocket connection closes
+    And a new WebSocket connection opens for the same profile_id "david-kim"
+    Then get_user_profile should return found=true
+    And date_of_birth should remain "1950-01-01"
+    And condition "stomach ulcer" should still be present
+
+  Scenario: Profile data persists across server restarts via SQLite
+    Given user "david-kim" sets health baseline with date_of_birth "1950-01-01"
+    And condition "stomach ulcer"
+    And profile data is written to store.db
+    When the server process stops
+    And a new server process starts using the same store.db
+    Then get_user_profile with profile_id "david-kim" should return found=true
+    And date_of_birth should remain "1950-01-01"
+    And condition "stomach ulcer" should still be present
+
+  Scenario: The model speaks the profile ID after saving baseline
+    Given user sets health baseline for profile_id "eve-wong" with date_of_birth "1948-09-30"
+    When set_health_baseline completes successfully
+    Then the model response should include profile_id "eve-wong"
+    And the model should speak the profile ID so the user can reference it later
+
+  Scenario Outline: Retrieving profile with various profile ID formats
+    Given profile_id "<profile_id>" exists with stored data
+    When the model calls get_user_profile with profile_id "<profile_id>"
+    Then the response should contain found=true
+
+    Examples:
+      | profile_id          |
+      | alice-smith         |
+      | bob-jones           |
+      | carol-lee           |
+      | david-kim           |
+      | eve-wong            |
+      | senior-001          |
+      | senior-002          |
+      | senior-003          |

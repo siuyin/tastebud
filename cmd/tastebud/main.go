@@ -9,6 +9,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -124,7 +125,15 @@ func main() {
 	})
 
 	bcast := newBroadcaster()
-	store := tools.NewStore("tb_user_01", bcast.publish)
+	dbPath := os.Getenv("TASTEBUD_DB_PATH")
+	if dbPath == "" {
+		dbPath = "store.db"
+	}
+	store, err := tools.NewStore(dbPath, "taste-bud-profile", bcast.publish)
+	if err != nil {
+		log.Fatalf("init store: %v", err)
+	}
+	defer store.Close()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +206,7 @@ func main() {
 			_ = sse.PatchElements(buf.String())
 		}
 
-		render(store.Snapshot())
+		render(store.Snapshot("taste-bud-profile"))
 		for {
 			select {
 			case <-r.Context().Done():
@@ -219,16 +228,6 @@ func main() {
 
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-
-		// Fresh profile store per WebSocket session so state is cleared between sessions
-		store = tools.NewStore("tb_user_01", bcast.publish)
-
-		// Reset profile state when this WS connection closes so the UI clears.
-		defer func() {
-			if err := store.Reset(); err != nil {
-				log.Printf("[WS] store reset on close: %v", err)
-			}
-		}()
 
 		liveSess, err := tbAgent.NewLiveSession(ctx, baseLiveCfg, store)
 		if err != nil {
@@ -272,7 +271,7 @@ func main() {
 									log.Printf("[WS] handleSetHealthBaseline error: %v", err)
 									resp = map[string]any{"error": err.Error(), "date_of_birth": args.DateOfBirth}
 								} else {
-									resp = map[string]any{"computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status, "date_of_birth": args.DateOfBirth}
+									resp = map[string]any{"profile_id": result.ProfileID, "computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status, "date_of_birth": args.DateOfBirth}
 								}
 							}
 						case "search_contrasting_examples":
@@ -344,6 +343,29 @@ func main() {
 									resp = map[string]any{"error": err.Error()}
 								} else {
 									resp = map[string]any{"removed": result.Removed, "anchor_id": result.AnchorID, "dish_name": result.DishName, "remaining_anchors": result.Remaining}
+								}
+							}
+						case "get_user_profile":
+							var args tools.GetProfileArgs
+							if json.Unmarshal(argsJSON, &args) == nil {
+								result, err := store.HandleGetProfile(args)
+								if err != nil {
+									log.Printf("[WS] handleGetProfile error: %v", err)
+									resp = map[string]any{"error": err.Error()}
+								} else {
+									resp = map[string]any{
+										"found":           result.Found,
+										"profile_id":      result.ProfileID,
+										"date_of_birth":   result.DateOfBirth,
+										"computed_age":    result.ComputedAge,
+										"conditions":      result.Conditions,
+										"notes":           result.Notes,
+										"rules":           result.Rules,
+										"palate_anchors":  result.PalateAnchors,
+										"exceptions":      result.Exceptions,
+										"status":          result.Status,
+										"turns_completed": result.TurnsCompleted,
+									}
 								}
 							}
 						}
