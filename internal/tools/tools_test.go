@@ -14,7 +14,7 @@ func testStore(t *testing.T) *Store {
 
 func TestSetHealthBaseline(t *testing.T) {
 	s := testStore(t)
-	res, err := s.handleSetHealthBaseline(SetBaselineArgs{
+	res, err := s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1962-06-28",
 		Conditions:  []profile.MedicalCondition{profile.ConditionHighBloodPressure, profile.ConditionHighCholesterol},
 		Notes:       "hypertension and hyperlipidemia",
@@ -53,7 +53,7 @@ func TestSetHealthBaseline(t *testing.T) {
 
 func TestSetHealthBaselineInvalidDOB(t *testing.T) {
 	s := testStore(t)
-	_, err := s.handleSetHealthBaseline(SetBaselineArgs{
+	_, err := s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "not-a-date",
 	})
 	if err == nil {
@@ -71,7 +71,7 @@ func TestSetHealthBaselineInvalidDOB(t *testing.T) {
 
 func TestSetHealthBaselineAgeOutOfRange(t *testing.T) {
 	s := testStore(t)
-	_, err := s.handleSetHealthBaseline(SetBaselineArgs{
+	_, err := s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "2020-01-01",
 	})
 	if err == nil {
@@ -81,13 +81,13 @@ func TestSetHealthBaselineAgeOutOfRange(t *testing.T) {
 
 func TestSearchExamplesNoGI(t *testing.T) {
 	s := testStore(t)
-	s.handleSetHealthBaseline(SetBaselineArgs{
+	s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1962-06-28",
 		Conditions:  []profile.MedicalCondition{profile.ConditionHighBloodPressure},
 		Rules:       []profile.GuardrailRule{{RuleID: "r1", Category: profile.CategorySodium}},
 		ModelName:   "m",
 	})
-	res, err := s.handleSearchExamples(SearchExamplesArgs{SpokenAffinity: "braised pork"})
+	res, err := s.HandleSearchExamples(SearchExamplesArgs{SpokenAffinity: "braised pork"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -105,11 +105,11 @@ func TestSearchExamplesNoGI(t *testing.T) {
 
 func TestSearchExamplesGI(t *testing.T) {
 	s := testStore(t)
-	s.handleSetHealthBaseline(SetBaselineArgs{
+	s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1962-06-28",
 		Conditions:  []profile.MedicalCondition{profile.ConditionStomachUlcer},
 	})
-	res, err := s.handleSearchExamples(SearchExamplesArgs{SpokenAffinity: "soft steamed fish"})
+	res, err := s.HandleSearchExamples(SearchExamplesArgs{SpokenAffinity: "soft steamed fish"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestSearchExamplesGI(t *testing.T) {
 
 func TestRecordPalateAnchor(t *testing.T) {
 	s := testStore(t)
-	out, err := s.handleRecordPalateAnchor(RecordAnchorArgs{
+	out, err := s.HandleRecordPalateAnchor(RecordAnchorArgs{
 		DishName:            "Traditional Braised Pork Belly",
 		Role:                profile.RoleAuthenticMatch,
 		ExtractedAffinities: []string{"braised pork", "fermented soy beans"},
@@ -160,7 +160,7 @@ func TestRecordPalateAnchor(t *testing.T) {
 	}
 
 	// Second anchor increments turn
-	out2, err := s.handleRecordPalateAnchor(RecordAnchorArgs{
+	out2, err := s.HandleRecordPalateAnchor(RecordAnchorArgs{
 		DishName: "Lean Pork Loin",
 		Role:     profile.RoleNutritionistHybrid,
 	})
@@ -182,14 +182,14 @@ func TestRecordPalateAnchor(t *testing.T) {
 
 func TestRecordScopedExceptionNew(t *testing.T) {
 	s := testStore(t)
-	s.handleSetHealthBaseline(SetBaselineArgs{
+	s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1958-11-15",
 		Conditions:  []profile.MedicalCondition{profile.ConditionType2Diabetes},
 		Rules: []profile.GuardrailRule{
 			{RuleID: "rule_sugar", Category: profile.CategorySugarGlycemic, Directive: "minimal added sugar", Severity: profile.SeverityHardLimit, RationaleCondition: profile.ConditionType2Diabetes},
 		},
 	})
-	out, err := s.handleRecordScopedException(RecordExceptionArgs{
+	out, err := s.HandleRecordScopedException(RecordExceptionArgs{
 		Scope:                profile.ScopeDishSpecific,
 		ConflictType:         profile.ConflictDishSpecificException,
 		ConflictsWithRuleID:  "rule_sugar",
@@ -230,14 +230,14 @@ func TestRecordScopedExceptionNew(t *testing.T) {
 
 func TestRecordScopedExceptionUnknownRule(t *testing.T) {
 	s := testStore(t)
-	s.handleSetHealthBaseline(SetBaselineArgs{
+	s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1958-11-15",
 		Conditions:  []profile.MedicalCondition{profile.ConditionType2Diabetes},
 		Rules: []profile.GuardrailRule{
 			{RuleID: "rule_sugar", Category: profile.CategorySugarGlycemic, Directive: "minimal added sugar", Severity: profile.SeverityHardLimit, RationaleCondition: profile.ConditionType2Diabetes},
 		},
 	})
-	_, err := s.handleRecordScopedException(RecordExceptionArgs{
+	_, err := s.HandleRecordScopedException(RecordExceptionArgs{
 		Scope:                profile.ScopeDishSpecific,
 		ConflictType:         profile.ConflictDishSpecificException,
 		ConflictsWithRuleID:  "nonexistent_rule",
@@ -255,7 +255,7 @@ func TestRecordScopedExceptionUnknownRule(t *testing.T) {
 
 func TestRecordScopedExceptionUpdateExisting(t *testing.T) {
 	s := testStore(t)
-	s.handleSetHealthBaseline(SetBaselineArgs{
+	s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1958-11-15",
 		Conditions:  []profile.MedicalCondition{profile.ConditionType2Diabetes},
 		Rules: []profile.GuardrailRule{
@@ -263,7 +263,7 @@ func TestRecordScopedExceptionUpdateExisting(t *testing.T) {
 		},
 	})
 	// First record unconfirmed
-	_, err := s.handleRecordScopedException(RecordExceptionArgs{
+	_, err := s.HandleRecordScopedException(RecordExceptionArgs{
 		Scope:                profile.ScopeDishSpecific,
 		ConflictType:         profile.ConflictDishSpecificException,
 		ConflictsWithRuleID:  "rule_sugar",
@@ -286,7 +286,7 @@ func TestRecordScopedExceptionUpdateExisting(t *testing.T) {
 	}
 
 	// Now confirm the same trigger dish
-	out, err := s.handleRecordScopedException(RecordExceptionArgs{
+	out, err := s.HandleRecordScopedException(RecordExceptionArgs{
 		Scope:                profile.ScopeDishSpecific,
 		ConflictType:         profile.ConflictDishSpecificException,
 		ConflictsWithRuleID:  "rule_sugar",
@@ -317,18 +317,18 @@ func TestRecordScopedExceptionUpdateExisting(t *testing.T) {
 
 func TestConfirmProfileComplete(t *testing.T) {
 	s := testStore(t)
-	s.handleSetHealthBaseline(SetBaselineArgs{
+	s.HandleSetHealthBaseline(SetBaselineArgs{
 		DateOfBirth: "1962-06-28",
 		Conditions:  []profile.MedicalCondition{profile.ConditionHighBloodPressure},
 		Rules: []profile.GuardrailRule{
 			{RuleID: "rule_sodium", Category: profile.CategorySodium, Directive: "sodium <= 1500mg/day", Severity: profile.SeverityHardLimit, RationaleCondition: profile.ConditionHighBloodPressure},
 		},
 	})
-	s.handleRecordPalateAnchor(RecordAnchorArgs{
+	s.HandleRecordPalateAnchor(RecordAnchorArgs{
 		DishName: "Traditional Braised Pork Belly",
 		Role:     profile.RoleAuthenticMatch,
 	})
-	_, err := s.handleRecordScopedException(RecordExceptionArgs{
+	_, err := s.HandleRecordScopedException(RecordExceptionArgs{
 		Scope:                profile.ScopeDishSpecific,
 		ConflictType:         profile.ConflictDishSpecificException,
 		ConflictsWithRuleID:  "rule_sodium",
@@ -340,7 +340,7 @@ func TestConfirmProfileComplete(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	prof, err := s.handleConfirmProfileComplete(ConfirmCompleteArgs{
+	prof, err := s.HandleConfirmProfileComplete(ConfirmCompleteArgs{
 		PlainLanguageSummary: "Low sodium for hypertension; braised pork is my anchor; salted egg capped at half portion.",
 	})
 	if err != nil {
@@ -356,7 +356,7 @@ func TestConfirmProfileComplete(t *testing.T) {
 
 func TestConfirmProfileCompleteMissingBaseline(t *testing.T) {
 	s := testStore(t)
-	_, err := s.handleConfirmProfileComplete(ConfirmCompleteArgs{
+	_, err := s.HandleConfirmProfileComplete(ConfirmCompleteArgs{
 		PlainLanguageSummary: "summary",
 	})
 	if err == nil {
@@ -372,7 +372,7 @@ func TestConcurrentStoreAccess(t *testing.T) {
 	done := make(chan bool)
 	for i := 0; i < 10; i++ {
 		go func() {
-			s.handleRecordPalateAnchor(RecordAnchorArgs{
+			s.HandleRecordPalateAnchor(RecordAnchorArgs{
 				DishName: "Dish",
 				Role:     profile.RoleAuthenticMatch,
 			})

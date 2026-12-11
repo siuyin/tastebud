@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"strings"
 
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
@@ -11,26 +13,103 @@ import (
 	"public/internal/tools"
 )
 
-// LiveSession bridges browser PCM audio with ADK v2 Gemini Live.
-type LiveSession struct {
-	ctx    context.Context
-	apiKey string
-	userID string
-	sessID string
-	store  *tools.Store
+const (
+	DefaultLiveModelName = "gemini-4-live"
+	DefaultLiveVoiceName = "Aoede"
+
+	EnvLiveModel = "TASTEBUD_LIVE_MODEL"
+	EnvLiveVoice = "TASTEBUD_LIVE_VOICE"
+)
+
+const systemInstruction = `You are TasteBud, a warm, respectful culinary and nutrition companion helping an older adult build their personal food preference profile by voice.
+
+Follow this exact flow:
+1. BASELINE FIRST: Greet the user warmly and ask for their date of birth and any medical conditions (such as high blood pressure, diabetes, high cholesterol, fatty liver, stomach ulcer, stomach cancer, or colon cancer). Immediately call set_health_baseline with tailored nutrition guardrail rules (giving each rule a clear rule_id like "rule_sodium", "rule_glycemic", "rule_gi_gentle").
+2. EXAMPLE-LED DISCOVERY: Ask what dishes or flavors they enjoy cooking or eating. Call search_contrasting_examples to retrieve 3 contrasting options (authentic match, nutritionist hybrid, and adjacent contrast), present them clearly, and ask which appeals most. Call record_palate_anchor when they confirm a dish.
+3. CONFLICT CLARIFICATION: If the user mentions a habit that clashes with their medical guardrails (for example, eating salty bak chang dipped in white sugar), do NOT scold or delete the guardrail. Call record_scoped_exception with confirmed_by_user=false, ask ONE gentle clarifying question offering a safe portion/pairing compromise, and update with confirmed_by_user=true once agreed.
+4. PREVENT FATIGUE: After 3 to 5 turns, summarize their guardrails, anchor dishes, and confirmed exceptions in plain language, and call confirm_profile_complete once they agree.
+
+Keep spoken responses concise, natural, and conversational.`
+
+type LiveConfig struct {
+	APIKey    string
+	ModelName string
+	VoiceName string
+	UserID    string
+	SessionID string
 }
 
-// NewLiveSession creates a Gemini Live session bound to the given profile store.
-func NewLiveSession(ctx context.Context, apiKey, userID, sessID string, store *tools.Store) (*LiveSession, error) {
-	if apiKey == "" {
-		return nil, fmt.Errorf("api key is required")
+// ResolveLiveConfig populates defaults and applies TASTEBUD_LIVE_MODEL and TASTEBUD_LIVE_VOICE overrides.
+func ResolveLiveConfig(cfg LiveConfig) LiveConfig {
+	if strings.TrimSpace(cfg.ModelName) == "" {
+		if envModel := strings.TrimSpace(os.Getenv(EnvLiveModel)); envModel != "" {
+			cfg.ModelName = envModel
+		} else {
+			cfg.ModelName = DefaultLiveModelName
+		}
 	}
+	if strings.TrimSpace(cfg.VoiceName) == "" {
+		if envVoice := strings.TrimSpace(os.Getenv(EnvLiveVoice)); envVoice != "" {
+			cfg.VoiceName = envVoice
+		} else {
+			cfg.VoiceName = DefaultLiveVoiceName
+		}
+	}
+	return cfg
+}
+
+type LiveSession struct {
+	client  *genai.Client
+	session *genai.Session
+	config  LiveConfig
+	store   *tools.Store
+}
+
+func NewLiveSession(ctx context.Context, cfg LiveConfig, store *tools.Store) (*LiveSession, error) {
+	cfg = ResolveLiveConfig(cfg)
+
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{
+		APIKey:  cfg.APIKey,
+		Backend: genai.BackendGeminiAPI,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create genai client: %w", err)
+	}
+
+	sess, err := client.Live.Connect(ctx, cfg.ModelName, &genai.LiveConnectConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{
+				{Text: systemInstruction},
+			},
+		},
+		ResponseModalities: []genai.Modality{
+			genai.ModalityAudio,
+		},
+		SpeechConfig: &genai.SpeechConfig{
+			VoiceConfig: &genai.VoiceConfig{
+				PrebuiltVoiceConfig: &genai.PrebuiltVoiceConfig{
+					VoiceName: cfg.VoiceName,
+				},
+			},
+		},
+		RealtimeInputConfig: &genai.RealtimeInputConfig{
+			AutomaticActivityDetection: &genai.AutomaticActivityDetection{
+				Disabled: false,
+			},
+			TurnCoverage: genai.TurnCoverageTurnIncludesAllInput,
+		},
+		InputAudioTranscription:  &genai.AudioTranscriptionConfig{},
+		OutputAudioTranscription: &genai.AudioTranscriptionConfig{},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("connect gemini live: %w", err)
+	}
+
 	return &LiveSession{
-		ctx:    ctx,
-		apiKey: apiKey,
-		userID: userID,
-		sessID: sessID,
-		store:  store,
+		client:  client,
+		session: sess,
+		config:  cfg,
+		store:   store,
 	}, nil
 }
 
@@ -71,10 +150,61 @@ func (q *LiveRequestQueue) SendContent(content *genai.Content) {
 	}
 }
 
-// RunLive connects to Gemini Live, forwards realtime audio from the request queue,
-// and invokes the handler for each incoming session event.
-func (s *LiveSession) RunLive(ctx context.Context, reqQ *LiveRequestQueue, handler func(ev *session.Event)) error {
-	log.Printf("LiveSession.RunLive: user=%s session=%s (stub; wire up genai client)", s.userID, s.sessID)
-	<-ctx.Done()
-	return ctx.Err()
+// RunLive bridges bidirectional audio/text chunks from the browser WebSocket into Gemini Live.
+func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, onModelEvent func(*session.Event)) error {
+	// Goroutine: pump inbound browser audio into Gemini Live
+	go func() {
+		for {
+			select {
+			case blob := <-liveReqQ.realtimeCh:
+				if err := ls.session.SendRealtimeInput(genai.LiveRealtimeInput{
+					Audio: &genai.Blob{
+						Data:     blob.Data,
+						MIMEType: "audio/l16;rate=16000",
+					},
+				}); err != nil {
+					log.Printf("[LIVE] pump: SendRealtimeInput error: %v", err)
+					return
+				}
+			case <-ctx.Done():
+				return
+			case <-liveReqQ.done:
+				return
+			}
+		}
+	}()
+
+	// Main loop: receive model events from Gemini Live and forward to callback
+	for {
+		serverMsg, err := ls.session.Receive()
+		if err != nil {
+			if err == context.Canceled {
+				return nil
+			}
+			log.Printf("[LIVE] Receive error: %v", err)
+			return err
+		}
+
+		event := &session.Event{}
+
+		if serverMsg.ServerContent != nil && serverMsg.ServerContent.ModelTurn != nil {
+			event.Content = serverMsg.ServerContent.ModelTurn
+		}
+
+		if serverMsg.ToolCall != nil && len(serverMsg.ToolCall.FunctionCalls) > 0 {
+			parts := make([]*genai.Part, 0, len(serverMsg.ToolCall.FunctionCalls))
+			for _, fc := range serverMsg.ToolCall.FunctionCalls {
+				parts = append(parts, &genai.Part{
+					FunctionCall: fc,
+				})
+			}
+			event.Content = &genai.Content{
+				Parts: parts,
+			}
+		}
+
+		if onModelEvent != nil {
+			onModelEvent(event)
+		}
+	}
 }

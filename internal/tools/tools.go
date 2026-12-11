@@ -72,7 +72,7 @@ type SetBaselineResult struct {
 	Status      string `json:"status"`
 }
 
-func (s *Store) handleSetHealthBaseline(args SetBaselineArgs) (SetBaselineResult, error) {
+func (s *Store) HandleSetHealthBaseline(args SetBaselineArgs) (SetBaselineResult, error) {
 	age, err := profile.ComputeAge(args.DateOfBirth, time.Now())
 	if err != nil {
 		return SetBaselineResult{}, err
@@ -111,7 +111,7 @@ func (s *Store) SetHealthBaselineTool() (tool.Tool, error) {
 		Name:        "set_health_baseline",
 		Description: "Records the user's date of birth, computes their age, saves medical history (including GI conditions), and persists AI-generated nutrition guardrails.",
 	}, func(ctx agent.Context, args SetBaselineArgs) (SetBaselineResult, error) {
-		return s.handleSetHealthBaseline(args)
+		return s.HandleSetHealthBaseline(args)
 	})
 }
 
@@ -131,7 +131,7 @@ type SearchExamplesResult struct {
 	Candidates []DishCandidate `json:"candidates"`
 }
 
-func (s *Store) handleSearchExamples(args SearchExamplesArgs) (SearchExamplesResult, error) {
+func (s *Store) HandleSearchExamples(args SearchExamplesArgs) (SearchExamplesResult, error) {
 	prof := s.Snapshot()
 	hasGI := false
 	if prof.MedicalHistory != nil {
@@ -167,7 +167,7 @@ func (s *Store) SearchExamplesTool() (tool.Tool, error) {
 		Name:        "search_contrasting_examples",
 		Description: "Searches local/home dishes returning 3 contrasting roles (authentic_match, nutritionist_hybrid, adjacent_contrast) filtered against active medical guardrails so the user can refine their taste.",
 	}, func(ctx agent.Context, args SearchExamplesArgs) (SearchExamplesResult, error) {
-		return s.handleSearchExamples(args)
+		return s.HandleSearchExamples(args)
 	})
 }
 
@@ -180,7 +180,7 @@ type RecordAnchorArgs struct {
 	PreparationNotes    string                  `json:"preparation_notes,omitempty"`
 }
 
-func (s *Store) handleRecordPalateAnchor(args RecordAnchorArgs) (map[string]any, error) {
+func (s *Store) HandleRecordPalateAnchor(args RecordAnchorArgs) (map[string]any, error) {
 	var turnID string
 	err := s.commit(func(p *profile.Profile) error {
 		if p.SessionMeta == nil {
@@ -209,7 +209,7 @@ func (s *Store) RecordPalateAnchorTool() (tool.Tool, error) {
 		Name:        "record_palate_anchor",
 		Description: "Saves a confirmed dish example that the user selected or refined during conversation.",
 	}, func(ctx agent.Context, args RecordAnchorArgs) (map[string]any, error) {
-		return s.handleRecordPalateAnchor(args)
+		return s.HandleRecordPalateAnchor(args)
 	})
 }
 
@@ -226,7 +226,7 @@ type RecordExceptionArgs struct {
 	ConfirmedByUser      bool                   `json:"confirmed_by_user"`
 }
 
-func (s *Store) handleRecordScopedException(args RecordExceptionArgs) (map[string]any, error) {
+func (s *Store) HandleRecordScopedException(args RecordExceptionArgs) (map[string]any, error) {
 	err := s.commit(func(p *profile.Profile) error {
 		if p.SessionMeta == nil {
 			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
@@ -281,7 +281,7 @@ func (s *Store) RecordScopedExceptionTool() (tool.Tool, error) {
 		Name:        "record_scoped_exception",
 		Description: "Records or confirms a dish-specific or context-bound exception (e.g., salty bak chang dipped in sugar) without deleting global nutrition guardrails.",
 	}, func(ctx agent.Context, args RecordExceptionArgs) (map[string]any, error) {
-		return s.handleRecordScopedException(args)
+		return s.HandleRecordScopedException(args)
 	})
 }
 
@@ -291,7 +291,7 @@ type ConfirmCompleteArgs struct {
 	PlainLanguageSummary string `json:"plain_language_summary" jsonschema:"Warm, concise plain-language summary of guardrails, anchor dishes, and confirmed exceptions"`
 }
 
-func (s *Store) handleConfirmProfileComplete(args ConfirmCompleteArgs) (profile.Profile, error) {
+func (s *Store) HandleConfirmProfileComplete(args ConfirmCompleteArgs) (profile.Profile, error) {
 	err := s.commit(func(p *profile.Profile) error {
 		if p.SessionMeta == nil {
 			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
@@ -311,6 +311,6 @@ func (s *Store) ConfirmProfileCompleteTool() (tool.Tool, error) {
 		Name:        "confirm_profile_complete",
 		Description: "Finalizes the TasteBud profile after 3 to 5 turns once the user confirms the plain-language summary.",
 	}, func(ctx agent.Context, args ConfirmCompleteArgs) (profile.Profile, error) {
-		return s.handleConfirmProfileComplete(args)
+		return s.HandleConfirmProfileComplete(args)
 	})
 }
