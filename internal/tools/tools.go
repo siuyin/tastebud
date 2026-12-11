@@ -153,7 +153,7 @@ type SearchExamplesResult struct {
 	Candidates []DishCandidate `json:"candidates"`
 }
 
-func (s *Store) HandleSearchExamples(args SearchExamplesArgs) (SearchExamplesResult, error) {
+func (s *Store) HandleSearchExamples(args SearchExamplesArgs, httpClient ...*http.Client) (SearchExamplesResult, error) {
 	prof := s.Snapshot()
 	hasGI := false
 	if prof.MedicalHistory != nil {
@@ -172,7 +172,7 @@ func (s *Store) HandleSearchExamples(args SearchExamplesArgs) (SearchExamplesRes
 	// Try Tavily web search first for relevant alternatives based on the user's affinity
 	apiKey := os.Getenv("TAVILY_API_KEY")
 	if apiKey != "" {
-		candidates, err := s.searchExamplesViaTavily(affinity, hasGI)
+		candidates, err := s.searchExamplesViaTavily(affinity, hasGI, httpClient...)
 		if err == nil && len(candidates) == 3 {
 			return SearchExamplesResult{Candidates: candidates}, nil
 		}
@@ -199,7 +199,7 @@ func (s *Store) HandleSearchExamples(args SearchExamplesArgs) (SearchExamplesRes
 }
 
 // searchExamplesViaTavily uses Tavily to find 3 contrasting dishes based on the user's spoken affinity.
-func (s *Store) searchExamplesViaTavily(affinity string, hasGI bool) ([]DishCandidate, error) {
+func (s *Store) searchExamplesViaTavily(affinity string, hasGI bool, httpClient ...*http.Client) ([]DishCandidate, error) {
 	query := fmt.Sprintf("%s similar dishes alternatives recipe variations", affinity)
 	if hasGI {
 		query = fmt.Sprintf("%s gentle easy to digest stomach friendly alternatives", affinity)
@@ -218,13 +218,18 @@ func (s *Store) searchExamplesViaTavily(affinity string, hasGI bool) ([]DishCand
 		baseURL = "https://api.tavily.com/search"
 	}
 
+	client := http.DefaultClient
+	if len(httpClient) > 0 && httpClient[0] != nil {
+		client = httpClient[0]
+	}
+
 	req, err := http.NewRequest("POST", baseURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
