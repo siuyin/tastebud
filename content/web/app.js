@@ -10,9 +10,15 @@ function clearTranscript() {
   lastInterimEl = null;
 }
 
+// DOM-only reset of profile cards + raw-json (no network). Used on session
+// start/stop to clear the display while preserving the store. The SSE initial
+// snapshot on connect repopulates the UI with existing profile data.
+function clearProfile() {
+  resetProfileCardsDOM();
+}
+
 // DOM-only reset of profile cards + raw-json (no network, no Datastar patch).
-// Called when WS/SSE may be tearing down (ws.onclose) and for immediate visual
-// feedback while the SSE broadcast from /profile/reset is in flight.
+// Called when WS/SSE may be tearing down (ws.onclose).
 function resetProfileCardsDOM() {
   const healthCard = document.getElementById('health-card');
   if (healthCard) {
@@ -30,16 +36,6 @@ function resetProfileCardsDOM() {
   if (rawJson) {
     rawJson.textContent = '{}';
   }
-}
-
-// Reset the default profile via the backend (/profile/reset publishes the empty
-// profile via SSE, which updates data-text="$rawJson" automatically) and reflect
-// it in the DOM immediately. Call only while WS/SSE is still open.
-function clearProfile() {
-  fetch('/profile/reset', { method: 'POST' }).catch(() => {
-    // Ignore network errors — DOM fallback below still resets the UI.
-  });
-  resetProfileCardsDOM();
 }
 
 async function toggleVoice() {

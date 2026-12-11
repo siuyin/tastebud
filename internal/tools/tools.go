@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -24,10 +25,11 @@ import (
 const defaultDBPath = "store.db"
 
 type Store struct {
-	mu       sync.RWMutex
-	profiles map[string]*profile.Profile
-	onState  func(profile.Profile)
-	db       *sql.DB
+	mu               sync.RWMutex
+	profiles         map[string]*profile.Profile
+	defaultProfileID string
+	onState          func(profile.Profile)
+	db               *sql.DB
 }
 
 func NewStore(dbPath string, initialProfileID string, onState func(profile.Profile)) (*Store, error) {
@@ -56,9 +58,10 @@ func NewStore(dbPath string, initialProfileID string, onState func(profile.Profi
 	}
 
 	s := &Store{
-		profiles: map[string]*profile.Profile{},
-		onState:  onState,
-		db:       db,
+		profiles:         map[string]*profile.Profile{},
+		defaultProfileID: initialProfileID,
+		onState:          onState,
+		db:               db,
 	}
 
 	if err := s.loadAll(); err != nil {
@@ -108,7 +111,10 @@ func (s *Store) loadAll() error {
 		}
 		var p profile.Profile
 		if err := json.Unmarshal(data, &p); err != nil {
-			return err
+			// Skip profiles that fail to unmarshal rather than aborting
+			// the entire load (one bad profile shouldn't hide all others).
+			log.Printf("loadAll: skipping corrupt profile %q: %v", id, err)
+			continue
 		}
 		s.profiles[id] = &p
 	}
@@ -155,11 +161,8 @@ func (s *Store) commit(profileID string, mutate func(p *profile.Profile) error) 
 	defer s.mu.Unlock()
 
 	if profileID == "" {
-		// Default to first existing profile when no ID specified
-		for id := range s.profiles {
-			profileID = id
-			break
-		}
+		// Default to the configured default profile ID when no ID specified
+		profileID = s.defaultProfileID
 		if profileID == "" {
 			profileID = "taste-bud-profile"
 		}
@@ -200,15 +203,16 @@ func (s *Store) commit(profileID string, mutate func(p *profile.Profile) error) 
 }
 
 // Snapshot returns a copy of the profile identified by profileID.
-// If profileID is empty, it returns the first profile in the map.
+// If profileID is empty, it returns the default profile.
 func (s *Store) Snapshot(profileID string) profile.Profile {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	if profileID == "" {
-		// Default to first existing profile when no ID specified
-		for _, p := range s.profiles {
-			return *p
+		// Default to the configured default profile ID when no ID specified
+		profileID = s.defaultProfileID
+		if profileID == "" {
+			profileID = "taste-bud-profile"
 		}
 	}
 
@@ -799,11 +803,25 @@ type GetProfileResult struct {
 func (s *Store) HandleGetProfile(args GetProfileArgs) (GetProfileResult, error) {
 	result := GetProfileResult{Found: false}
 
-	if !s.HasProfile(args.ProfileID) {
+	profileID := args.ProfileID
+	if profileID == "" {
+		// Default to first existing profile when no ID specified (matches Snapshot/commit)
+		s.mu.RLock()
+		for id := range s.profiles {
+			profileID = id
+			break
+		}
+		s.mu.RUnlock()
+		if profileID == "" {
+			return result, nil
+		}
+	}
+
+	if !s.HasProfile(profileID) {
 		return result, nil
 	}
 
-	p := s.Snapshot(args.ProfileID)
+	p := s.Snapshot(profileID)
 	result.Found = true
 	result.ProfileID = p.ProfileID
 	if p.Demographics != nil {
