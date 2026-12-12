@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"math/rand/v2"
 	"net/http"
 	"os"
 	"strings"
@@ -272,10 +271,12 @@ func (s *Store) Snapshot(profileID string) profile.Profile {
 func (s *Store) ProfileIDs() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+
 	ids := make([]string, 0, len(s.profiles))
 	for id := range s.profiles {
 		ids = append(ids, id)
 	}
+
 	return ids
 }
 
@@ -283,32 +284,9 @@ func (s *Store) ProfileIDs() []string {
 func (s *Store) HasProfile(profileID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+
 	_, ok := s.profiles[profileID]
 	return ok
-}
-
-// ReserveProfileID returns a unique profile ID based on the desired ID.
-// If the desired ID is already taken, a random 2-digit suffix is appended
-// (e.g., "alice-smith" -> "alice-smith-42") until an unused ID is found.
-// The returned ID is not registered; the caller is responsible for creating
-// the profile (e.g., via HandleSetHealthBaseline).
-func (s *Store) ReserveProfileID(desired string) string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if _, ok := s.profiles[desired]; !ok {
-		return desired
-	}
-
-	for attempt := 0; attempt < 100; attempt++ {
-		candidate := fmt.Sprintf("%s-%02d", desired, rand.IntN(100))
-		if _, ok := s.profiles[candidate]; !ok {
-			return candidate
-		}
-	}
-
-	// Fallback: append a larger random number if all 2-digit suffixes are taken
-	return fmt.Sprintf("%s-%d", desired, rand.IntN(10000))
 }
 
 // GetOrCreateProfile returns the profile for the given ID, creating it if needed.
