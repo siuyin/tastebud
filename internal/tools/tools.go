@@ -19,8 +19,9 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/siuyin/dflt"
 	"public/internal/profile"
+
+	"github.com/siuyin/dflt"
 )
 
 type Store struct {
@@ -119,6 +120,7 @@ func (s *Store) loadAll() error {
 		return err
 	}
 	defer rows.Close()
+
 	for rows.Next() {
 		var id string
 		var data []byte
@@ -134,6 +136,7 @@ func (s *Store) loadAll() error {
 		}
 		s.profiles[id] = &p
 	}
+
 	return rows.Err()
 }
 
@@ -142,6 +145,7 @@ func (s *Store) saveProfile(p *profile.Profile) error {
 	if err != nil {
 		return err
 	}
+
 	_, err = s.db.Exec(`
 		INSERT INTO profiles (profile_id, schema_version, updated_at, data)
 		VALUES (?, ?, ?, ?)
@@ -176,6 +180,28 @@ func (s *Store) commit(profileID string, mutate func(p *profile.Profile) error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	profileID = s.resolveProfileID(profileID)
+
+	p := s.ensureProfile(profileID)
+
+	next := *p // shallow copy
+	next.ProfileID = profileID
+	next.UpdatedAt = time.Now().UTC()
+	if err := mutate(&next); err != nil {
+		return err
+	}
+
+	if err := next.Validate(); err != nil {
+		return err
+	}
+
+	if err := s.applyNext(&next); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) resolveProfileID(profileID string) string {
 	if profileID == "" {
 		// Default to the configured default profile ID when no ID specified
 		profileID = s.defaultProfileID
@@ -183,7 +209,10 @@ func (s *Store) commit(profileID string, mutate func(p *profile.Profile) error) 
 			profileID = "taste-bud-profile"
 		}
 	}
+	return profileID
+}
 
+func (s *Store) ensureProfile(profileID string) *profile.Profile {
 	p, ok := s.profiles[profileID]
 	if !ok {
 		// Create a new empty profile if it doesn't exist
@@ -199,20 +228,16 @@ func (s *Store) commit(profileID string, mutate func(p *profile.Profile) error) 
 		}
 		s.profiles[profileID] = p
 	}
-	next := *p // shallow copy
-	next.ProfileID = profileID
-	next.UpdatedAt = time.Now().UTC()
-	if err := mutate(&next); err != nil {
-		return err
-	}
-	if err := next.Validate(); err != nil {
-		return err
-	}
-	s.profiles[next.ProfileID] = &next
+	return p
+}
+
+func (s *Store) applyNext(next *profile.Profile) error {
+	s.profiles[next.ProfileID] = next
 	if s.onState != nil {
-		s.onState(next)
+		s.onState(*next)
 	}
-	if err := s.saveProfile(&next); err != nil {
+
+	if err := s.saveProfile(next); err != nil {
 		return fmt.Errorf("persist profile %q: %w", next.ProfileID, err)
 	}
 	return nil
