@@ -19,10 +19,9 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
+	"github.com/siuyin/dflt"
 	"public/internal/profile"
 )
-
-const defaultDBPath = "store.db"
 
 type Store struct {
 	mu               sync.RWMutex
@@ -34,7 +33,7 @@ type Store struct {
 
 func NewStore(dbPath string, initialProfileID string, onState func(profile.Profile)) (*Store, error) {
 	if dbPath == "" {
-		dbPath = defaultDBPath
+		dbPath = dflt.EnvString("TASTEBUD_DB_PATH", "store.db")
 	}
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {

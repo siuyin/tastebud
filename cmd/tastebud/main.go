@@ -9,7 +9,6 @@ import (
 	"log"
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -125,10 +124,7 @@ func main() {
 	})
 
 	bcast := newBroadcaster()
-	dbPath := os.Getenv("TASTEBUD_DB_PATH")
-	if dbPath == "" {
-		dbPath = "store.db"
-	}
+	dbPath := dflt.EnvString("TASTEBUD_DB_PATH", "store.db")
 	store, err := tools.NewStore(dbPath, "taste-bud-profile", bcast.publish)
 	if err != nil {
 		log.Fatalf("init store: %v", err)
