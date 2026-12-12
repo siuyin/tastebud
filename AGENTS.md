@@ -41,6 +41,10 @@ GEMINI_API_KEY=your-key TAVILY_API_KEY=your-key go run ./cmd/tastebud/
 docker exec -w "/h${PWD#$HOME}" nvim bash -lc "go run ./cmd/tastebud/"
 ```
 
+## Code Style
+
+- Add a blank line after `return nil, err` / `return nil, fmt.Errorf(...)` before the next statement to visually separate error handling from normal flow.
+
 ## Testing Guidelines
 
 ### Unit Tests — Mandatory for All Public Functions

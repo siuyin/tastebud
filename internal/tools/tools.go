@@ -35,14 +35,30 @@ func NewStore(dbPath string, initialProfileID string, onState func(profile.Profi
 	if dbPath == "" {
 		dbPath = dflt.EnvString("TASTEBUD_DB_PATH", "store.db")
 	}
+	db, err := openDB(dbPath)
+	if err != nil {
+		return nil, err
+	}
+
+	s, err := newStore(db, initialProfileID, onState)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func openDB(dbPath string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
+
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
+
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS profiles (
 			profile_id TEXT PRIMARY KEY,
@@ -55,7 +71,10 @@ func NewStore(dbPath string, initialProfileID string, onState func(profile.Profi
 		db.Close()
 		return nil, fmt.Errorf("create table: %w", err)
 	}
+	return db, nil
+}
 
+func newStore(db *sql.DB, initialProfileID string, onState func(profile.Profile)) (*Store, error) {
 	s := &Store{
 		profiles:         map[string]*profile.Profile{},
 		defaultProfileID: initialProfileID,
@@ -64,7 +83,6 @@ func NewStore(dbPath string, initialProfileID string, onState func(profile.Profi
 	}
 
 	if err := s.loadAll(); err != nil {
-		db.Close()
 		return nil, fmt.Errorf("load profiles: %w", err)
 	}
 
@@ -82,7 +100,6 @@ func NewStore(dbPath string, initialProfileID string, onState func(profile.Profi
 		}
 		s.profiles[initialProfileID] = p
 		if err := s.saveProfile(p); err != nil {
-			db.Close()
 			return nil, fmt.Errorf("save initial profile: %w", err)
 		}
 	}
@@ -444,12 +461,14 @@ func (s *Store) searchExamplesViaTavily(affinity string, hasGI bool, httpClient 
 	if err != nil {
 		return nil, err
 	}
+
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
+
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
