@@ -13,10 +13,12 @@ test.describe('TasteBud live voice profile', () => {
 
   test('page loads with initial state', async ({ page }) => {
     await expect(page.locator('h1')).toContainText('TasteBud');
-    await expect(page.locator('.badge')).toContainText('Ready to talk');
+    await expect(page.locator('.badge[data-text="$statusText"]')).toContainText('Ready to talk');
     await expect(page.locator('#micToggle')).toHaveText(/Start Voice Session/);
     await expect(page.locator('#transcript')).toBeEmpty();
-    await expect(page.locator('#health-card')).toContainText('Share your date of birth');
+    // Fresh profile shows the share prompt; a persisted one (SSE snapshot on
+    // load) renders its Age instead — accept either source branch
+    await expect(page.locator('#health-card')).toContainText(/Share your date of birth|Age:/);
   });
 
   test('start voice session turns button red and status live', async ({ page }) => {
@@ -25,12 +27,12 @@ test.describe('TasteBud live voice profile', () => {
 
     await expect(btn).toHaveClass(/live/);
     // Status may be 'Live' (mic OK) or 'Text mode — mic unavailable' (headless)
-    await expect(page.locator('.badge')).toContainText(/Live|Text mode/, { timeout: 5000 });
+    await expect(page.locator('.badge[data-text="$statusText"]')).toContainText(/Live|Text mode/, { timeout: 5000 });
 
     // Stop the session
     await btn.click();
     await expect(btn).not.toHaveClass(/live/);
-    await expect(page.locator('.badge')).toContainText('Ready to talk');
+    await expect(page.locator('.badge[data-text="$statusText"]')).toContainText('Ready to talk');
     await expect(page.locator('#micToggle')).toHaveText(/Start Voice Session/);
   });
 
@@ -86,23 +88,39 @@ test.describe('TasteBud live voice profile', () => {
   });
 
   test('palate anchor appears after confirming a dish', async ({ page }) => {
+    test.setTimeout(120_000);
     await page.locator('#micToggle').click();
-    await page.waitForTimeout(3000);
 
-    // Set baseline first
-    await page.fill('#textFallback', 'My date of birth is 1962-06-28');
+    // Wait for the model greeting (step 0 asks for a typed profile ID next)
+    await expect(page.locator('.transcript-entry.who-model').first()).toBeVisible({ timeout: 20000 });
+
+    // Step 0/1: provide the profile ID (typed input only, per system instruction)
+    await page.fill('#textFallback', 'My profile ID is taste-bud-profile');
     await page.press('#textFallback', 'Enter');
     await page.waitForTimeout(3000);
 
-    // Ask for dish examples - model should call search_contrasting_examples
+    // Step 2: set baseline first; sync on the model reply + card update
+    const modelEntriesBefore = await page.locator('.transcript-entry.who-model').count();
+    await page.fill('#textFallback', 'My date of birth is 1962-06-28 and I have high blood pressure');
+    await page.press('#textFallback', 'Enter');
+    await expect
+      .poll(async () => page.locator('.transcript-entry.who-model').count(), { timeout: 30000 })
+      .toBeGreaterThan(modelEntriesBefore);
+    await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
+
+    // Step 3: ask for dish examples - model should call search_contrasting_examples
+    const modelEntriesBeforeExamples = await page.locator('.transcript-entry.who-model').count();
     await page.fill('#textFallback', 'I like lamb biriyani');
     await page.press('#textFallback', 'Enter');
 
-    // Wait for model to present 3 contrasting dish options
+    // Wait for the model to present the 3 contrasting dish options
+    await expect
+      .poll(async () => page.locator('.transcript-entry.who-model').count(), { timeout: 30000 })
+      .toBeGreaterThan(modelEntriesBeforeExamples);
     await page.waitForTimeout(5000);
 
     // Explicitly confirm with authentic_match role
-    await page.fill('#textFallback', 'authentic match');
+    await page.fill('#textFallback', 'The authentic match please — please save it as my palate anchor');
     await page.press('#textFallback', 'Enter');
 
     // Wait for record_palate_anchor to save the confirmed dish
@@ -157,13 +175,17 @@ test.describe('TasteBud live voice profile', () => {
   });
 
   test('stop session clears transcript and resets profile', async ({ page }) => {
+    test.setTimeout(120_000);
     await page.locator('#micToggle').click();
-    await page.waitForTimeout(3000);
 
-    // Wait for model greeting to appear in transcript
-    await expect(page.locator('.transcript-entry.who-model .text').first()).not.toBeEmpty(
-      { timeout: 25000 }
-    );
+    // Wait for model greeting to appear in transcript (same pattern as the
+    // greeting test: wait for the entry to exist/visible first — asserting
+    // not.toBeEmpty() on a not-yet-rendered .text element times out with
+    // "element(s) not found" when Live greeting latency spikes)
+    await expect(page.locator('.transcript-entry.who-model').first()).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('.transcript-entry.who-model .text').first()).not.toBeEmpty({
+      timeout: 10000,
+    });
 
     await page.fill('#textFallback', 'Hello');
     await page.press('#textFallback', 'Enter');
@@ -177,17 +199,27 @@ test.describe('TasteBud live voice profile', () => {
 
     // Transcript should be cleared
     await expect(page.locator('#transcript')).toBeEmpty();
-    await expect(page.locator('.badge')).toContainText('Ready to talk');
+    await expect(page.locator('.badge[data-text="$statusText"]')).toContainText('Ready to talk');
   });
 
   test('profile persists across sessions', async ({ page }) => {
+    test.setTimeout(120_000);
     // Start first session
     await page.locator('#micToggle').click();
+    await expect(page.locator('.transcript-entry.who-model').first()).toBeVisible({ timeout: 20000 });
+
+    // Step 0/1: typed profile ID (the default profile the SSE snapshot renders)
+    await page.fill('#textFallback', 'My profile ID is taste-bud-profile');
+    await page.press('#textFallback', 'Enter');
     await page.waitForTimeout(3000);
 
-    // Set health baseline to create profile data
+    // Step 2: set health baseline to create profile data
+    const modelEntriesBefore = await page.locator('.transcript-entry.who-model').count();
     await page.fill('#textFallback', 'My date of birth is 1962-06-28 and I have high blood pressure');
     await page.press('#textFallback', 'Enter');
+    await expect
+      .poll(async () => page.locator('.transcript-entry.who-model').count(), { timeout: 30000 })
+      .toBeGreaterThan(modelEntriesBefore);
 
     // Wait for SSE to update profile card
     await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
@@ -201,10 +233,15 @@ test.describe('TasteBud live voice profile', () => {
 
     // Start a new session
     await page.locator('#micToggle').click();
-    await page.waitForTimeout(3000);
+    await expect(page.locator('.transcript-entry.who-model').first()).toBeVisible({ timeout: 20000 });
+
+    // Re-enter the profile ID: get_user_profile republishes the stored
+    // profile to the UI (session start DOM-clears the cards)
+    await page.fill('#textFallback', 'My profile ID is taste-bud-profile');
+    await page.press('#textFallback', 'Enter');
 
     // Profile data should still be present in UI (persisted across sessions)
-    await expect(page.locator('#health-card')).toContainText('64', { timeout: 10000 });
+    await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
     await expect(page.locator('#health-card')).toContainText('high blood pressure', {
       timeout: 10000,
     });
@@ -221,12 +258,14 @@ test.describe('SQLite persistence across server restarts', () => {
 
   let serverProc: ReturnType<typeof spawn> | null = null;
 
-  async function startServer(): Promise<void> {
-    // Clean up any previous DB
-    try {
-      await unlink(DB_PATH);
-    } catch {
-      // ignore if not exists
+  async function startServer(cleanDb = true): Promise<void> {
+    // Clean up any previous DB (first start only — a restart must keep it)
+    if (cleanDb) {
+      try {
+        await unlink(DB_PATH);
+      } catch {
+        // ignore if not exists
+      }
     }
 
     const env = { ...process.env, PORT: String(SERVER_PORT), TASTEBUD_DB_PATH: DB_PATH };
@@ -268,6 +307,7 @@ test.describe('SQLite persistence across server restarts', () => {
   }
 
   test('profile data persists across server restart via SQLite', async ({ page }) => {
+    test.setTimeout(180_000);
     await startServer();
 
     try {
@@ -276,16 +316,24 @@ test.describe('SQLite persistence across server restarts', () => {
 
       // Start voice session to establish WebSocket connection
       await page.locator('#micToggle').click();
-      await page.waitForTimeout(2000);
 
-      // Provide a profile ID first (step 0 of system instruction)
-      await page.fill('#textFallback', 'alice-smith');
+      // Wait for the model greeting (step 0 asks for a typed profile ID next)
+      await expect(page.locator('.transcript-entry.who-model').first()).toBeVisible({ timeout: 20000 });
+
+      // Provide a profile ID first (step 0 of system instruction). Must be
+      // the default profile ID: /events renders Snapshot("taste-bud-profile")
+      // on page load, so data under any other ID is not shown after restart.
+      await page.fill('#textFallback', 'My profile ID is taste-bud-profile');
       await page.press('#textFallback', 'Enter');
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(3000);
 
       // Set health baseline to create profile data in SQLite
+      const modelEntriesBefore = await page.locator('.transcript-entry.who-model').count();
       await page.fill('#textFallback', 'My date of birth is 1962-06-28 and I have high blood pressure');
       await page.press('#textFallback', 'Enter');
+      await expect
+        .poll(async () => page.locator('.transcript-entry.who-model').count(), { timeout: 30000 })
+        .toBeGreaterThan(modelEntriesBefore);
 
       // Wait for SSE to update profile card
       await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
@@ -293,18 +341,39 @@ test.describe('SQLite persistence across server restarts', () => {
         timeout: 10000,
       });
 
+      // Capture the profile_id the baseline was actually saved under — the
+      // model may not echo the typed ID into set_health_baseline, and the
+      // SSE initial snapshot only renders the default "taste-bud-profile".
+      let savedProfileId = 'taste-bud-profile';
+      try {
+        const raw = await page.locator('#raw-json').textContent();
+        const pid = raw ? JSON.parse(raw).profile_id : null;
+        if (pid) savedProfileId = pid;
+      } catch {
+        // fall back to the default profile ID
+      }
+
       // Stop the server (simulates server restart)
       await stopServer();
 
-      // Restart the server with the same SQLite DB
-      await startServer();
+      // Restart the server with the same SQLite DB (do not delete it)
+      await startServer(false);
 
       // Navigate to a fresh page
       await page.goto(SERVER_URL, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(1500);
 
+      // Post-restart recovery follows the source flow (step 0/1): start a
+      // session and re-enter the saved profile ID — get_user_profile then
+      // republishes that profile to the UI. (Page-load SSE alone only
+      // renders the default profile, which may not be the saved one.)
+      await page.locator('#micToggle').click();
+      await expect(page.locator('.transcript-entry.who-model').first()).toBeVisible({ timeout: 20000 });
+      await page.fill('#textFallback', `My profile ID is ${savedProfileId}`);
+      await page.press('#textFallback', 'Enter');
+
       // Profile data should still be present (persisted via SQLite across restart)
-      await expect(page.locator('#health-card')).toContainText('64', { timeout: 10000 });
+      await expect(page.locator('#health-card')).toContainText('64', { timeout: 20000 });
       await expect(page.locator('#health-card')).toContainText('high blood pressure', {
         timeout: 10000,
       });
