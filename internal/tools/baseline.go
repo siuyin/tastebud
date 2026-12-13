@@ -33,6 +33,7 @@ func (s *Store) HandleSetHealthBaseline(args SetBaselineArgs) (SetBaselineResult
 	if err != nil {
 		return SetBaselineResult{}, err
 	}
+
 	err = s.commit(args.ProfileID, func(p *profile.Profile) error {
 		p.Demographics = &profile.Demographics{
 			DateOfBirth:      args.DateOfBirth,
@@ -50,11 +51,13 @@ func (s *Store) HandleSetHealthBaseline(args SetBaselineArgs) (SetBaselineResult
 			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
 		}
 		p.SessionMeta.Status = profile.StatusInProgress
+
 		return nil
 	})
 	if err != nil {
 		return SetBaselineResult{}, err
 	}
+
 	return SetBaselineResult{
 		ProfileID:   args.ProfileID,
 		ComputedAge: age,
