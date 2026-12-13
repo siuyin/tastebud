@@ -25,53 +25,60 @@ type RecordExceptionArgs struct {
 }
 
 func (s *Store) HandleRecordScopedException(args RecordExceptionArgs) (map[string]any, error) {
+	var turnID string
 	err := s.commit(args.ProfileID, func(p *profile.Profile) error {
-		if p.SessionMeta == nil {
-			p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
-		}
-		p.SessionMeta.TurnsCompleted++
-		turnID := fmt.Sprintf("turn_%02d", p.SessionMeta.TurnsCompleted)
+		ensureSessionMeta(p)
+		turnID = nextTurnID(p)
 
-		// Update existing unconfirmed exception if matching trigger
-		for i := range p.ScopedExceptions {
-			if p.ScopedExceptions[i].TriggerDishOrContext == args.TriggerDishOrContext {
-				p.ScopedExceptions[i].AllowedBehavior = args.AllowedBehavior
-				p.ScopedExceptions[i].FrequencyCap = args.FrequencyCap
-				p.ScopedExceptions[i].MitigationPairing = args.MitigationPairing
-				p.ScopedExceptions[i].ConfirmedByUser = args.ConfirmedByUser
-				p.ScopedExceptions[i].SourceTurn = turnID
-				if args.ConfirmedByUser {
-					p.SessionMeta.Status = profile.StatusInProgress
-				} else {
-					p.SessionMeta.Status = profile.StatusAwaitingClarification
-				}
-				return nil
-			}
-		}
-
-		p.ScopedExceptions = append(p.ScopedExceptions, profile.ScopedException{
-			ExceptionID:          fmt.Sprintf("exc_%02d", len(p.ScopedExceptions)+1),
-			Scope:                args.Scope,
-			ConflictType:         args.ConflictType,
-			ConflictsWithRuleID:  args.ConflictsWithRuleID,
-			TriggerDishOrContext: args.TriggerDishOrContext,
-			AllowedBehavior:      args.AllowedBehavior,
-			FrequencyCap:         args.FrequencyCap,
-			MitigationPairing:    args.MitigationPairing,
-			ConfirmedByUser:      args.ConfirmedByUser,
-			SourceTurn:           turnID,
-		})
-		if args.ConfirmedByUser {
-			p.SessionMeta.Status = profile.StatusInProgress
-		} else {
-			p.SessionMeta.Status = profile.StatusAwaitingClarification
-		}
+		upsertException(p, args, turnID)
+		setSessionStatus(p, args.ConfirmedByUser)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"saved": true, "confirmed": args.ConfirmedByUser}, nil
+}
+
+func upsertException(p *profile.Profile, args RecordExceptionArgs, turnID string) {
+	if exc := findMatchingException(p, args.TriggerDishOrContext); exc != nil {
+		updateException(exc, args, turnID)
+		return
+	}
+	exceptionID := fmt.Sprintf("exc_%02d", len(p.ScopedExceptions)+1)
+	p.ScopedExceptions = append(p.ScopedExceptions, createException(args, exceptionID, turnID))
+}
+
+func findMatchingException(p *profile.Profile, trigger string) *profile.ScopedException {
+	for i := range p.ScopedExceptions {
+		if p.ScopedExceptions[i].TriggerDishOrContext == trigger {
+			return &p.ScopedExceptions[i]
+		}
+	}
+	return nil
+}
+
+func updateException(exc *profile.ScopedException, args RecordExceptionArgs, turnID string) {
+	exc.AllowedBehavior = args.AllowedBehavior
+	exc.FrequencyCap = args.FrequencyCap
+	exc.MitigationPairing = args.MitigationPairing
+	exc.ConfirmedByUser = args.ConfirmedByUser
+	exc.SourceTurn = turnID
+}
+
+func createException(args RecordExceptionArgs, exceptionID, turnID string) profile.ScopedException {
+	return profile.ScopedException{
+		ExceptionID:          exceptionID,
+		Scope:                args.Scope,
+		ConflictType:         args.ConflictType,
+		ConflictsWithRuleID:  args.ConflictsWithRuleID,
+		TriggerDishOrContext: args.TriggerDishOrContext,
+		AllowedBehavior:      args.AllowedBehavior,
+		FrequencyCap:         args.FrequencyCap,
+		MitigationPairing:    args.MitigationPairing,
+		ConfirmedByUser:      args.ConfirmedByUser,
+		SourceTurn:           turnID,
+	}
 }
 
 func (s *Store) RecordScopedExceptionTool() (tool.Tool, error) {

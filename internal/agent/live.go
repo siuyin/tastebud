@@ -47,17 +47,15 @@ type LiveConfig struct {
 // ResolveLiveConfig populates defaults and applies TASTEBUD_LIVE_MODEL and TASTEBUD_LIVE_VOICE overrides.
 func ResolveLiveConfig(cfg LiveConfig) LiveConfig {
 	if strings.TrimSpace(cfg.ModelName) == "" {
+		cfg.ModelName = DefaultLiveModelName
 		if envModel := strings.TrimSpace(os.Getenv(EnvLiveModel)); envModel != "" {
 			cfg.ModelName = envModel
-		} else {
-			cfg.ModelName = DefaultLiveModelName
 		}
 	}
 	if strings.TrimSpace(cfg.VoiceName) == "" {
+		cfg.VoiceName = DefaultLiveVoiceName
 		if envVoice := strings.TrimSpace(os.Getenv(EnvLiveVoice)); envVoice != "" {
 			cfg.VoiceName = envVoice
-		} else {
-			cfg.VoiceName = DefaultLiveVoiceName
 		}
 	}
 	return cfg
@@ -400,8 +398,7 @@ func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, 
 			}
 		}
 
-		if event.Content == nil {
-		} else if serverMsg.ToolCall != nil {
+		if event.Content == nil && serverMsg.ToolCall != nil {
 			for _, fc := range serverMsg.ToolCall.FunctionCalls {
 				log.Printf("[LIVE] tool call: %s args=%v", fc.Name, fc.Args)
 			}

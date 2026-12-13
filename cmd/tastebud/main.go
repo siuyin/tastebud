@@ -136,7 +136,8 @@ func main() {
 		reqPath := r.URL.Path
 		if reqPath == "/" || reqPath == "" {
 			reqPath = "web/index.html"
-		} else {
+		}
+		if reqPath != "web/index.html" {
 			reqPath = strings.TrimPrefix(reqPath, "/")
 			if !strings.HasPrefix(reqPath, "web/") {
 				reqPath = "web/" + reqPath
@@ -158,11 +159,11 @@ func main() {
 			return
 		}
 		ext := path.Ext(reqPath)
-		if ct := mime.TypeByExtension(ext); ct != "" {
-			w.Header().Set("Content-Type", ct)
-		} else {
-			w.Header().Set("Content-Type", http.DetectContentType(data))
+		ct := mime.TypeByExtension(ext)
+		if ct == "" {
+			ct = http.DetectContentType(data)
 		}
+		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, reqPath, time.Time{}, bytes.NewReader(data))
 	})
@@ -266,8 +267,9 @@ func main() {
 							log.Printf("[WS] RunLive callback: WriteMessage error: %v", err)
 							return
 						}
-					} else if part.Text != "" {
-					} else if part.FunctionCall != nil {
+						continue
+					}
+					if part.FunctionCall != nil {
 						fc := part.FunctionCall
 
 						// Execute the tool function to mutate the profile
@@ -276,117 +278,124 @@ func main() {
 						switch fc.Name {
 						case "set_health_baseline":
 							var args tools.SetBaselineArgs
-							if json.Unmarshal(argsJSON, &args) != nil {
+							if err := json.Unmarshal(argsJSON, &args); err != nil {
 								log.Printf("[WS] set_health_baseline: unmarshal error: %s", string(argsJSON))
 								resp = map[string]any{"error": "invalid arguments", "date_of_birth": ""}
-							} else {
-								log.Printf("[WS] dispatching set_health_baseline: dob=%s conditions=%v rules=%d model=%s",
-									args.DateOfBirth, args.Conditions, len(args.Rules), args.ModelName)
-								result, err := store.HandleSetHealthBaseline(args)
-								if err != nil {
-									log.Printf("[WS] handleSetHealthBaseline error: %v", err)
-									resp = map[string]any{"error": err.Error(), "date_of_birth": args.DateOfBirth}
-								} else {
-									resp = map[string]any{"profile_id": result.ProfileID, "computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status, "date_of_birth": args.DateOfBirth}
-								}
+								break
 							}
+							log.Printf("[WS] dispatching set_health_baseline: dob=%s conditions=%v rules=%d model=%s",
+								args.DateOfBirth, args.Conditions, len(args.Rules), args.ModelName)
+							result, err := store.HandleSetHealthBaseline(args)
+							if err != nil {
+								log.Printf("[WS] handleSetHealthBaseline error: %v", err)
+								resp = map[string]any{"error": err.Error(), "date_of_birth": args.DateOfBirth}
+								break
+							}
+							resp = map[string]any{"profile_id": result.ProfileID, "computed_age_years": result.ComputedAge, "rule_count": result.RuleCount, "status": result.Status, "date_of_birth": args.DateOfBirth}
 						case "search_contrasting_examples":
 							var args tools.SearchExamplesArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleSearchExamples(args)
-								if err != nil {
-									log.Printf("[WS] handleSearchExamples error: %v", err)
-								} else {
-									cands := make([]map[string]any, 0, len(result.Candidates))
-									for _, c := range result.Candidates {
-										cands = append(cands, map[string]any{"role": string(c.Role), "dish_name": c.DishName, "description": c.Description})
-									}
-									resp = map[string]any{"candidates": cands}
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
 							}
+							result, err := store.HandleSearchExamples(args)
+							if err != nil {
+								log.Printf("[WS] handleSearchExamples error: %v", err)
+								break
+							}
+							cands := make([]map[string]any, 0, len(result.Candidates))
+							for _, c := range result.Candidates {
+								cands = append(cands, map[string]any{"role": string(c.Role), "dish_name": c.DishName, "description": c.Description})
+							}
+							resp = map[string]any{"candidates": cands}
 						case "record_palate_anchor":
 							var args tools.RecordAnchorArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleRecordPalateAnchor(args)
-								if err != nil {
-									log.Printf("[WS] handleRecordPalateAnchor error: %v", err)
-								} else {
-									resp = result
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
 							}
+							result, err := store.HandleRecordPalateAnchor(args)
+							if err != nil {
+								log.Printf("[WS] handleRecordPalateAnchor error: %v", err)
+								break
+							}
+							resp = result
 						case "record_scoped_exception":
 							var args tools.RecordExceptionArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleRecordScopedException(args)
-								if err != nil {
-									log.Printf("[WS] handleRecordScopedException error: %v", err)
-								} else {
-									resp = result
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
 							}
+							result, err := store.HandleRecordScopedException(args)
+							if err != nil {
+								log.Printf("[WS] handleRecordScopedException error: %v", err)
+								break
+							}
+							resp = result
 						case "confirm_profile_complete":
 							var args tools.ConfirmCompleteArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleConfirmProfileComplete(args)
-								if err != nil {
-									log.Printf("[WS] handleConfirmProfileComplete error: %v", err)
-								} else {
-									raw, _ := json.Marshal(result)
-									resp = map[string]any{"plain_language_summary": result.SessionMeta.PlainLanguageSummary, "raw": string(raw)}
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
 							}
+							result, err := store.HandleConfirmProfileComplete(args)
+							if err != nil {
+								log.Printf("[WS] handleConfirmProfileComplete error: %v", err)
+								break
+							}
+							raw, _ := json.Marshal(result)
+							resp = map[string]any{"plain_language_summary": result.SessionMeta.PlainLanguageSummary, "raw": string(raw)}
 						case "tavily_search":
 							var args tools.TavilySearchArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleTavilySearch(args)
-								if err != nil {
-									log.Printf("[WS] handleTavilySearch error: %v", err)
-									resp = map[string]any{"error": err.Error()}
-								} else {
-									results := make([]map[string]any, 0, len(result.Results))
-									for _, r := range result.Results {
-										results = append(results, map[string]any{"title": r.Title, "url": r.URL, "content": r.Content, "score": r.Score})
-									}
-									resp = map[string]any{"answer": result.Answer, "results": results}
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
 							}
+							result, err := store.HandleTavilySearch(args)
+							if err != nil {
+								log.Printf("[WS] handleTavilySearch error: %v", err)
+								resp = map[string]any{"error": err.Error()}
+								break
+							}
+							results := make([]map[string]any, 0, len(result.Results))
+							for _, r := range result.Results {
+								results = append(results, map[string]any{"title": r.Title, "url": r.URL, "content": r.Content, "score": r.Score})
+							}
+							resp = map[string]any{"answer": result.Answer, "results": results}
 						case "remove_palate_anchor":
 							var args tools.RemoveAnchorArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleRemovePalateAnchor(args)
-								if err != nil {
-									log.Printf("[WS] handleRemovePalateAnchor error: %v", err)
-									resp = map[string]any{"error": err.Error()}
-								} else {
-									resp = map[string]any{"removed": result.Removed, "anchor_id": result.AnchorID, "dish_name": result.DishName, "remaining_anchors": result.Remaining}
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
 							}
+							result, err := store.HandleRemovePalateAnchor(args)
+							if err != nil {
+								log.Printf("[WS] handleRemovePalateAnchor error: %v", err)
+								resp = map[string]any{"error": err.Error()}
+								break
+							}
+							resp = map[string]any{"removed": result.Removed, "anchor_id": result.AnchorID, "dish_name": result.DishName, "remaining_anchors": result.Remaining}
 						case "get_user_profile":
 							var args tools.GetProfileArgs
-							if json.Unmarshal(argsJSON, &args) == nil {
-								result, err := store.HandleGetProfile(args)
-								if err != nil {
-									log.Printf("[WS] handleGetProfile error: %v", err)
-									resp = map[string]any{"error": err.Error()}
-								} else {
-									resp = map[string]any{
-										"found":           result.Found,
-										"profile_id":      result.ProfileID,
-										"date_of_birth":   result.DateOfBirth,
-										"computed_age":    result.ComputedAge,
-										"conditions":      result.Conditions,
-										"notes":           result.Notes,
-										"rules":           result.Rules,
-										"palate_anchors":  result.PalateAnchors,
-										"exceptions":      result.Exceptions,
-										"status":          result.Status,
-										"turns_completed": result.TurnsCompleted,
-									}
-									// Push retrieved profile to SSE so the UI card updates on profile lookup
-									if result.Found {
-										bcast.publish(store.Snapshot(args.ProfileID))
-									}
-								}
+							if json.Unmarshal(argsJSON, &args) != nil {
+								break
+							}
+							result, err := store.HandleGetProfile(args)
+							if err != nil {
+								log.Printf("[WS] handleGetProfile error: %v", err)
+								resp = map[string]any{"error": err.Error()}
+								break
+							}
+							resp = map[string]any{
+								"found":           result.Found,
+								"profile_id":      result.ProfileID,
+								"date_of_birth":   result.DateOfBirth,
+								"computed_age":    result.ComputedAge,
+								"conditions":      result.Conditions,
+								"notes":           result.Notes,
+								"rules":           result.Rules,
+								"palate_anchors":  result.PalateAnchors,
+								"exceptions":      result.Exceptions,
+								"status":          result.Status,
+								"turns_completed": result.TurnsCompleted,
+							}
+							// Push retrieved profile to SSE so the UI card updates on profile lookup
+							if result.Found {
+								bcast.publish(store.Snapshot(args.ProfileID))
 							}
 						}
 						if resp != nil {

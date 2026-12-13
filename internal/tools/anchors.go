@@ -36,17 +36,6 @@ func (s *Store) HandleRecordPalateAnchor(args RecordAnchorArgs) (map[string]any,
 	return map[string]any{"recorded": true, "source_turn": turnID}, nil
 }
 
-func ensureSessionMeta(p *profile.Profile) {
-	if p.SessionMeta == nil {
-		p.SessionMeta = &profile.SessionMeta{MaxTurnsLimit: 5}
-	}
-}
-
-func nextTurnID(p *profile.Profile) string {
-	p.SessionMeta.TurnsCompleted++
-	return fmt.Sprintf("turn_%02d", p.SessionMeta.TurnsCompleted)
-}
-
 func reconcileAnchorCounter(p *profile.Profile) {
 	if p.SessionMeta.AnchorCounter != 0 {
 		return
