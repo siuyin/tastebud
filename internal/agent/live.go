@@ -20,6 +20,10 @@ const (
 
 	EnvLiveModel = "TASTEBUD_LIVE_MODEL"
 	EnvLiveVoice = "TASTEBUD_LIVE_VOICE"
+
+	// EnvFakeLive selects the scripted in-process fake session (E2E tests)
+	// instead of a real Gemini Live connection when set to "1".
+	EnvFakeLive = "TASTEBUD_FAKE_LIVE"
 )
 
 const systemInstruction = `You are TasteBud, a warm, respectful culinary and nutrition companion helping an older adult build their personal food preference profile by voice.
@@ -61,9 +65,19 @@ func ResolveLiveConfig(cfg LiveConfig) LiveConfig {
 	return cfg
 }
 
+// liveConn is the subset of genai.Session used by LiveSession. The real
+// *genai.Session satisfies it; fakeLiveSession implements it for tests.
+type liveConn interface {
+	Receive() (*genai.LiveServerMessage, error)
+	SendClientContent(input genai.LiveClientContentInput) error
+	SendRealtimeInput(input genai.LiveRealtimeInput) error
+	SendToolResponse(input genai.LiveToolResponseInput) error
+	Close() error
+}
+
 type LiveSession struct {
 	client  *genai.Client
-	session *genai.Session
+	session liveConn
 	config  LiveConfig
 	store   *tools.Store
 	mu      sync.Mutex
@@ -71,6 +85,14 @@ type LiveSession struct {
 
 func NewLiveSession(ctx context.Context, cfg LiveConfig, store *tools.Store) (*LiveSession, error) {
 	cfg = ResolveLiveConfig(cfg)
+
+	if strings.TrimSpace(os.Getenv(EnvFakeLive)) == "1" {
+		return &LiveSession{
+			session: newFakeLiveSession(),
+			config:  cfg,
+			store:   store,
+		}, nil
+	}
 
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:  cfg.APIKey,
@@ -315,6 +337,8 @@ func (q *LiveRequestQueue) SendContent(content *genai.Content) {
 
 // RunLive bridges bidirectional audio/text chunks from the browser WebSocket into Gemini Live.
 func (ls *LiveSession) RunLive(ctx context.Context, liveReqQ *LiveRequestQueue, onModelEvent func(*session.Event), onTranscription func(role, text string, interim bool)) error {
+	defer func() { _ = ls.session.Close() }()
+
 	// Goroutine: pump inbound browser audio and text into Gemini Live
 	go func() {
 		for {

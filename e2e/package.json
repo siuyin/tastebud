@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "playwright test",
+    "test:live": "E2E_LIVE=1 playwright test",
     "install": "playwright install chromium",
     "test:ui": "playwright test --ui",
     "test:debug": "playwright test --debug"

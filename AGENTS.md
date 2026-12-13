@@ -26,6 +26,8 @@ TasteBud is a voice-guided palate & nutrition profile app for older adults. It u
 | `TASTEBUD_LIVE_MODEL` | Override live model | `gemini-4-live` |
 | `TASTEBUD_LIVE_VOICE` | Override voice name | `Aoede` |
 | `TAVILY_BASE_URL` | Override Tavily endpoint (testing) | `http://localhost:9999` |
+| `TASTEBUD_DB_PATH` | SQLite store path | `store.db` |
+| `TASTEBUD_FAKE_LIVE` | Use scripted fake Live session instead of Gemini (E2E tests) | `1` |
 | `PORT` | HTTP listen port | `8080` |
 
 ## Build & Run
@@ -72,37 +74,15 @@ go test ./internal/profile/ -v
 
 ### E2E Tests
 
-Playwright tests live in `e2e/` (gitignored). They run against a live server on `http://localhost:8080` (or `STAGING_URL` env var). Tests use text fallback only (no microphone).
-
-**One-command run** — builds the Go binary, starts it with `TASTEBUD_DB_PATH` pointing to a temp DB, runs Playwright against it, then stops the server:
+Playwright tests live in `e2e/`. The default suite (`e2e/tests/`) is **fully deterministic**: Playwright's `webServer` config builds the Go binary (via docker, into `e2e/.bin/`), starts it with `TASTEBUD_FAKE_LIVE=1` (scripted in-process fake session, `internal/agent/fake_live.go`) against a local Tavily stub (`e2e/stub-tavily.mjs`) and a temp DB. No API keys, network, or quota. Each test resets state via `POST /profile/reset` and synchronizes on model-transcript/card updates via helpers in `e2e/tests/helpers.ts` (no fixed sleeps). Tests use text fallback only (no microphone).
 
 ```bash
-# Build once
-docker exec -w "/h${PWD#$HOME}" nvim bash -lc \
-  'GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/tastebud-host ./cmd/tastebud/'
-
-# Run server + Playwright in one shell session (server is backgrounded, killed on exit)
-rm -f /tmp/tastebud-e2e-store.db
-GEMINI_API_KEY=your-key TAVILY_API_KEY=your-key TASTEBUD_DB_PATH=/tmp/tastebud-e2e-store.db PORT=8081 /tmp/tastebud-host &
-SERVER_PID=$!
-sleep 3
-cd e2e && STAGING_URL=http://localhost:8081 npx playwright test "$@"
-TEST_EXIT=$?
-kill $SERVER_PID 2>/dev/null
-exit $TEST_EXIT
+cd e2e && npm test                                    # all deterministic tests
+cd e2e && npm test -- -g "health baseline updates"    # single test by title
+cd e2e && npx playwright test --repeat-each=3         # repeatability check
 ```
 
-Or run server and tests separately in the same terminal session:
-
-```bash
-# Terminal: start the Go server
-GEMINI_API_KEY=your-key TAVILY_API_KEY=your-key go run ./cmd/tastebud/
-
-# Same terminal: run Playwright tests
-cd e2e && npx playwright test
-```
-
-Do not run `npx playwright test` without the server already running — all tests will fail with connection refused.
+`npm run test:live` (`E2E_LIVE=1`) instead runs `e2e/tests-live/` smoke tests against a **manually started real server** (real `GEMINI_API_KEY`/`TAVILY_API_KEY`, on `STAGING_URL` or `http://localhost:8080`). Those are subject to model latency/nondeterminism and quota — manual/nightly only, not gating.
 
 ## WebSocket Concurrency
 
