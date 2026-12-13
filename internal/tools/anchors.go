@@ -127,6 +127,7 @@ func matchAnchor(a profile.PalateAnchor, args RemoveAnchorArgs) bool {
 	if args.DishName != "" && a.DishName == args.DishName {
 		return true
 	}
+
 	return false
 }
 
