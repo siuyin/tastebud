@@ -106,14 +106,17 @@ func (s *Store) HandleRemovePalateAnchor(args RemoveAnchorArgs) (RemoveAnchorRes
 		if p.PalateAnchors == nil {
 			return nil
 		}
+
 		kept := filterPalateAnchors(p.PalateAnchors, args, &result)
 		p.PalateAnchors = kept
 		result.Remaining = len(p.PalateAnchors)
+
 		return nil
 	})
 	if err != nil {
 		return result, err
 	}
+
 	return result, nil
 }
 
