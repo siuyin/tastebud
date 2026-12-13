@@ -16,7 +16,7 @@ import (
 
 const (
 	DefaultLiveModelName = "gemini-4-live"
-	DefaultLiveVoiceName = "Aoede"
+	DefaultLiveVoiceName = "Elio"
 
 	EnvLiveModel = "TASTEBUD_LIVE_MODEL"
 	EnvLiveVoice = "TASTEBUD_LIVE_VOICE"

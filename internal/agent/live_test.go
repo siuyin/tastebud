@@ -269,7 +269,7 @@ func TestLiveSessionConfigStored(t *testing.T) {
 		config: LiveConfig{
 			APIKey:    "test-key",
 			ModelName: "gemini-4-live",
-			VoiceName: "Aoede",
+			VoiceName: "Elio",
 			UserID:    "user_01",
 			SessionID: "sess_01",
 		},
@@ -282,8 +282,8 @@ func TestLiveSessionConfigStored(t *testing.T) {
 	if sess.config.ModelName != "gemini-4-live" {
 		t.Errorf("config.ModelName = %q, want %q", sess.config.ModelName, "gemini-4-live")
 	}
-	if sess.config.VoiceName != "Aoede" {
-		t.Errorf("config.VoiceName = %q, want %q", sess.config.VoiceName, "Aoede")
+	if sess.config.VoiceName != "Elio" {
+		t.Errorf("config.VoiceName = %q, want %q", sess.config.VoiceName, "Elio")
 	}
 	if sess.store == nil {
 		t.Error("store should not be nil")

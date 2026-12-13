@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-TasteBud is a voice-guided palate & nutrition profile app for older adults. It uses Gemini Live (audio) with voice model Aoede, allowing users to build a personal food preference profile via voice conversation.
+TasteBud is a voice-guided palate & nutrition profile app for older adults. It uses Gemini Live (audio) with voice model Elio, allowing users to build a personal food preference profile via voice conversation.
 
 **Tech stack:** Go backend, vanilla HTML/CSS/JS frontend (embedded via `//go:embed`), Datastar SSE for reactive UI updates, WebSocket for bidirectional audio/text.
 
@@ -24,7 +24,7 @@ TasteBud is a voice-guided palate & nutrition profile app for older adults. It u
 | `GEMINI_API_KEY` | Gemini Live API key | Required |
 | `TAVILY_API_KEY` | Tavily web search API key | Optional (enables web search tool) |
 | `TASTEBUD_LIVE_MODEL` | Override live model | `gemini-4-live` |
-| `TASTEBUD_LIVE_VOICE` | Override voice name | `Aoede` |
+| `TASTEBUD_LIVE_VOICE` | Override voice name | `Elio` |
 | `TAVILY_BASE_URL` | Override Tavily endpoint (testing) | `http://localhost:9999` |
 | `TASTEBUD_DB_PATH` | SQLite store path | `store.db` |
 | `TASTEBUD_FAKE_LIVE` | Use scripted fake Live session instead of Gemini (E2E tests) | `1` |
